@@ -1,0 +1,77 @@
+"""Run with python -m uvicorn app.main:app."""
+
+import os
+from contextlib import suppress
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.staticfiles import StaticFiles
+
+from .live import LANGUAGES, InvalidInput, configured_model, run_session
+
+
+ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT / ".env")
+app = FastAPI(title="Drishti AI", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.get("/api/status")
+async def status():
+    return {"configured": bool(os.getenv("GEMINI_API_KEY")), "model": configured_model()}
+
+
+def same_origin(ws: WebSocket) -> bool:
+    origin = ws.headers.get("origin", "")
+    try:
+        parsed = urlsplit(origin)
+        return (
+            parsed.scheme == ("https" if ws.url.scheme == "wss" else "http")
+            and parsed.netloc.lower() == ws.headers.get("host", "").lower()
+            and not (parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment)
+        )
+    except ValueError:
+        return False
+
+
+def provider_error(exc: Exception) -> str:
+    # SDK and upstream errors can contain URLs and submitted media. Send only a bounded explanation.
+    upstream_code = getattr(exc, "code", None)
+    details = str(exc).lower()
+    if upstream_code in (401, 403) or "api key" in details or "api_key" in details:
+        return "Gemini rejected the server API key. Check GEMINI_API_KEY and its Live API access."
+    if upstream_code == 429 or "quota" in details or "resource_exhausted" in details:
+        return "Gemini's request limit was reached. Check your quota or try again shortly."
+    if upstream_code == 404 or "model" in details and ("support" in details or "found" in details):
+        return "This Gemini Live model is unavailable for this key. Check GEMINI_LIVE_MODEL."
+    return "The connection to Gemini Live ended. Check your network and start the assistant again."
+
+
+@app.websocket("/ws/live")
+async def live_socket(ws: WebSocket, language: str = "en", frame_ack: bool = False):
+    if not same_origin(ws):
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    try:
+        if language not in LANGUAGES:
+            raise InvalidInput("Choose English, Hindi or Hinglish.")
+        if not os.getenv("GEMINI_API_KEY"):
+            await ws.send_json({"type": "error", "message": "The assistant needs a Gemini API key. Set GEMINI_API_KEY in the server's .env file and restart it."})
+            await ws.close(code=1011)
+            return
+        await run_session(ws, language, frame_ack=frame_ack)
+    except WebSocketDisconnect:
+        return
+    except Exception as exc:
+        message = str(exc) if isinstance(exc, InvalidInput) else provider_error(exc)
+        with suppress(WebSocketDisconnect, RuntimeError):
+            await ws.send_json({"type": "error", "message": message})
+            await ws.close(code=1008 if isinstance(exc, InvalidInput) else 1011)
+        return
+    with suppress(WebSocketDisconnect, RuntimeError):
+        await ws.close()
+
+
+app.mount("/", StaticFiles(directory=ROOT / "static", html=True, check_dir=False), name="frontend")

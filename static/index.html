@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f8f6">
+  <title>Drishti AI · Assistant workspace</title>
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to assistant</a>
+  <header class="topbar"><div class="bar-inner">
+    <div class="brand"><img src="./mark.svg" width="43" height="43" alt=""><span>Drishti <b>AI</b></span></div>
+    <div class="header-tools">
+      <button class="sound plain" id="sound" aria-label="Spoken status updates" aria-pressed="true"><i data-icon="volume"></i><span>Voice cues on</span></button>
+      <span class="separator"></span>
+      <button class="plain" id="help"><i data-icon="help"></i><span>Help</span></button>
+    </div>
+  </div></header>
+  <main id="main" tabindex="-1">
+    <div class="intro">
+      <div><h1>Assistant workspace</h1><p>Explore your surroundings with your camera and voice.</p></div>
+      <label class="language"><i data-icon="globe"></i><span class="sr">Conversation language</span>
+        <select id="language"><option value="en">English</option><option value="hi">हिन्दी</option><option value="hinglish">Hinglish</option></select><i data-icon="chevron"></i>
+      </label>
+    </div>
+    <div id="notice" class="notice" hidden><i data-icon="info"></i><span></span><button class="plain" aria-label="Dismiss message"><i data-icon="x"></i></button></div>
+    <div class="workspace">
+      <section class="panel camera-panel" aria-labelledby="camera-title">
+        <div class="panel-heading"><div class="heading"><i data-icon="video"></i><h2 id="camera-title">Camera view</h2></div>
+          <span class="pill" id="camera-state"><span class="dot"></span>Offline</span></div>
+        <div class="viewfinder" id="preview">
+          <canvas id="landscape" aria-hidden="true"></canvas><video id="camera" muted autoplay playsinline hidden aria-label="Live camera preview"></video>
+          <div class="frame-corners" aria-hidden="true"><b></b><b></b><b></b><b></b></div>
+          <div class="feed-label"><span></span> <span id="feed-label">CAMERA FEED</span></div>
+          <div id="standby" class="standby"><span class="lens"><i data-icon="video-off"></i></span><strong>Camera is off</strong><span>Start your camera to see a live preview.</span></div>
+          <span class="viewport-tag" id="resolution">STANDBY</span>
+          <button class="expand" id="expand" aria-label="Expand camera view"><i data-icon="expand"></i></button>
+        </div>
+        <div class="camera-actions"><button class="primary" id="camera-toggle"><i data-icon="video"></i><span>Start camera</span></button>
+          <button class="secondary" id="switch-camera" disabled><i data-icon="switch"></i><span>Switch camera</span></button></div>
+      </section>
+      <div class="side">
+        <section class="panel voice-panel" aria-labelledby="voice-title">
+          <div class="panel-heading"><div class="heading"><i data-icon="wave"></i><h2 id="voice-title">Voice assistant</h2></div>
+            <span class="pill" id="assistant-state"><span class="dot"></span>Idle</span></div>
+          <div class="voice-body">
+            <div class="mic-row"><div class="wave" aria-hidden="true"></div>
+              <button class="mic" id="mic" aria-label="Start listening" aria-pressed="false"><i data-icon="mic"></i></button>
+              <div class="wave reverse" aria-hidden="true"></div></div>
+            <h3 id="voice-label">Start listening</h3><p id="voice-hint">Tap the microphone to speak.</p>
+          </div>
+          <div class="voice-actions"><button class="secondary" id="repeat" disabled><i data-icon="repeat"></i><span>Repeat response</span></button>
+            <button class="secondary" id="stop" disabled><i data-icon="stop"></i><span>Stop assistant</span></button></div>
+        </section>
+        <section class="panel transcript-panel" aria-labelledby="transcript-title">
+          <div class="panel-heading"><div class="heading"><i data-icon="message"></i><h2 id="transcript-title">Conversation</h2></div><span class="turn-count" id="turn-count">0 messages</span></div>
+          <div class="transcript" id="transcript" role="region" aria-label="Conversation transcript" tabindex="0"><div class="empty"><i data-icon="chat"></i><p>Your conversation will appear here.</p></div></div>
+        </section>
+      </div>
+    </div>
+    <section class="prompts-section" aria-labelledby="prompt-title">
+      <div class="prompt-heading"><i data-icon="spark"></i><h2 id="prompt-title">Quick prompts</h2></div>
+      <div class="prompts">
+        <button class="prompt" data-prompt="scene"><span class="tile mint"><i data-icon="scan"></i></span><span><strong>Describe my surroundings</strong><small>“What's in front of me?”</small></span><i data-icon="play"></i></button>
+        <button class="prompt" data-prompt="text"><span class="tile lavender"><i data-icon="text"></i></span><span><strong>Read text aloud</strong><small>“What does this say?”</small></span><i data-icon="play"></i></button>
+        <button class="prompt" data-prompt="find"><span class="tile apricot"><i data-icon="search"></i></span><span><strong>Find an object</strong><small>“Where is my water bottle?”</small></span><i data-icon="play"></i></button>
+      </div>
+    </section>
+    <footer><i data-icon="shield"></i><span>Drishti processes your camera and audio live. Recordings aren’t saved by this app.</span></footer>
+  </main>
+  <div class="sr" id="announcement" role="status" aria-live="polite" aria-atomic="true"></div>
+  <dialog id="help-dialog" aria-labelledby="help-title"><div class="dialog-head"><h2 id="help-title">Using Drishti AI</h2><button class="plain" id="close-help" aria-label="Close help"><i data-icon="x"></i></button></div>
+    <ol><li><strong>Start the camera.</strong> Allow camera access and point it toward what you want to ask about.</li>
+    <li><strong>Tap the microphone.</strong> Allow microphone access. Ask a question in English, Hindi or Hinglish. You can speak again or interrupt the answer.</li>
+    <li><strong>Ask a follow-up.</strong> Keep the camera steady for text. Quick prompts also work with the microphone paused.</li></ol>
+    <p>Use Repeat response to hear the last answer again. Stop assistant releases the microphone and camera and ends the live session.</p>
+    <p>Descriptions can be mistaken. Use your usual mobility aids and trusted assistance for navigation and road crossings.</p>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,115 @@
+# Drishti AI
+
+Drishti is a voice-first camera assistant for blind and low-vision users. Start the camera, select English, Hindi or Hinglish, and tap the microphone. Ask about the current scene, an object’s position or a piece of text. The microphone stays open through follow-up questions and supports interrupting an answer.
+
+## Run locally
+
+Use Python 3.11–3.13, a browser with MediaDevices and AudioWorklet support, and a Gemini Developer API key with access to the Live API. Obtain a key through [Google AI Studio](https://aistudio.google.com/apikey).
+
+**Windows PowerShell** — from the project directory, run:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+**macOS or Linux**
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+cp .env.example .env
+```
+
+Create the copy on first setup only. Set `GEMINI_API_KEY` in `.env`. Existing process environment variables take precedence. The application reads the file when the server starts.
+
+```dotenv
+GEMINI_API_KEY=your_key_here
+GEMINI_LIVE_MODEL=gemini-3.8-live
+SARVAM_API_KEY=
+```
+
+Start FastAPI on Windows:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --ws-max-size 1048576
+```
+
+On macOS or Linux:
+
+```bash
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --ws-max-size 1048576
+```
+
+Open [Drishti on localhost](http://localhost:8000). The local camera preview works before you configure a key. The microphone and quick prompts require the live service. Press Ctrl+C in the server terminal to shut it down.
+
+## Use the assistant
+
+1. Choose **Start camera** and allow camera access. Drishti requests the rear lens by default. **Switch camera** selects another lens when available. A camera preview on its own stays in the browser.
+2. Select the response language. Tap the microphone and allow microphone access. With Hinglish selected, try “Mere saamne kya kya hai?” and follow with “Meri notebook kidhar hai?”
+3. Speak while Drishti is answering to interrupt. Tap the microphone again to pause input. Quick prompts can start a camera-based question without microphone access.
+4. Use **Repeat response** to replay the last completed spoken answer. **Voice cues** controls spoken interface announcements separately from Gemini’s voice. Status updates are available to screen readers.
+5. **Stop camera** releases the camera while voice continues. **Stop assistant** releases both devices, closes the session and clears replay audio. The transcript stays available on the page until you refresh. Starting another session starts new model context.
+
+## How the live pipeline works
+
+- The browser previews the camera at the device’s frame rate and samples fresh JPEGs roughly once per second during a live session. Speech onset and quick prompts request a recent frame. Camera shutdown, stale frames and switching invalidate the previous view. The server checks image dimensions, strips metadata with Pillow and estimates darkness and low detail with OpenCV.
+- A browser AudioWorklet converts microphone samples to mono 16 kHz PCM16LE in 40 ms chunks. The browser requests echo cancellation, noise suppression and automatic gain control. The FastAPI bridge streams audio and video over one same-origin WebSocket and receives model events concurrently with asyncio.
+- The Google GenAI SDK opens a Gemini Live session using API version `v1beta`. The configured model accepts text, image and audio input, supports automatic activity detection and returns native 24 kHz PCM speech. Drishti enables input/output transcription, conversation context compression and session renewal. A server interruption event immediately discards queued playback. [Model specifications](https://aistudio.google.com/docs/models/gemini-3.8-live) · [Live API capabilities](https://aistudio.google.com/docs/live-api/capabilities)
+- Leave `SARVAM_API_KEY` empty to use Gemini alone. With a Sarvam key, a completed Hindi or Hinglish turn containing a transcript but no native audio can use `bulbul:v3` for speech. Only the assistant’s answer text is sent to Sarvam. Gemini still handles the visual question and conversation. [Sarvam speech synthesis](https://docs.sarvam.ai/api-reference/text-to-speech/convert)
+
+## Privacy and visual guidance
+
+Drishti uses memory for frames, conversation events and replay audio. It does not write camera footage, audio recordings or transcripts to local storage, a database or server files. Gemini receives the live media during an assistant session. Provider handling and retention depend on the service and account, including any temporary state for live session resumption. [Gemini API terms](https://ai.google.dev/gemini-api/terms)
+
+The model is instructed to describe visible evidence, acknowledge uncertainty, quote legible text and suggest moving the camera when framing or focus is poor. A single camera view can miss obstacles, moving traffic and text. Descriptions may be wrong. Drishti cannot establish safe walking distances, clear a route or decide when to cross a road.
+
+## Phone access and troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Camera or microphone unavailable on a phone | Use a trusted HTTPS origin. A plain HTTP LAN address generally cannot request devices. Serve the FastAPI application behind an HTTPS reverse proxy that forwards WebSocket upgrades, preserves the original Host header and supplies the HTTPS scheme to Uvicorn through trusted proxy headers. |
+| Permission denied or device busy | Allow camera or microphone access in browser and OS settings, close other apps using the device and retry. Camera and microphone permissions are independent. |
+| No second camera | Keep using the current lens or connect another camera. The browser exposes the cameras the OS permits. |
+| Missing key, quota or model error | Check the server’s environment, key restrictions, model access and quota, then restart. `GET /api/status` reports key presence and the selected model. A successful Live handshake confirms account-level access. |
+| Echo or false interruptions | Use headphones or lower speaker volume. Echo cancellation performance depends on browser, room and hardware. |
+| Connection lost | Check connectivity and tap the microphone again. A fresh browser connection starts a new Gemini session. Camera preview can continue while disconnected. |
+| Audio upload paused | Keep the session open. Drishti skips camera updates first and resumes media automatically when the upload queue drains. If speech was missed during the pause, repeat it after the recovery notification. |
+| Text is hard to read | Hold the camera steady, move the camera closer and improve the lighting. Ask for the clearly readable section. |
+
+The included launch command binds to loopback for personal use. For deployment, use a host that supports a long-running Python ASGI process and outbound WebSockets. Restrict access at your hosting boundary when using a shared billing key.
+
+## Project layout
+
+```text
+app/main.py             FastAPI routes, browser origin checks and error handling
+app/live.py             Gemini configuration, streaming, VAD, turns and renewal
+app/vision.py           JPEG validation, resizing and image quality signals
+app/sarvam.py           Optional transcript-to-speech fallback
+static/index.html       Accessible, responsive workspace
+static/styles.css       Layout, contrast, focus and reduced-motion styles
+static/app.js           Controls, session lifecycle and transcripts
+static/media.js         Browser device capture, PCM playback and replay
+static/pcm-worklet.js   Streaming microphone resampler
+static/visuals.js       Interface icons and idle viewfinder illustration
+tests/                  Backend bridge and browser media regression tests
+```
+
+## Verification
+
+From the project directory, using the virtual environment’s Python:
+
+```bash
+python -m unittest discover -s tests -p "test_*.py" -v
+```
+
+The Python tests use a simulated Gemini session through FastAPI’s WebSocket test client. They cover mixed transcript/audio events, fresh and absent camera frames, interruptions, fallback speech, malformed input, cross-origin requests and missing credentials.
+
+With Node.js 22.12 or newer, run the media tests:
+
+```bash
+node --test tests/media.test.mjs
+```
+
+Node is needed only for these tests. To verify real provider and device behavior, use the configured app with a camera and headphones. Read a known label aloud, move it to the opposite side of the image, ask a follow-up and interrupt the answer. Check both Hindi and Hinglish with the language control. These steps exercise model accuracy and acoustic echo handling beyond the simulated tests.

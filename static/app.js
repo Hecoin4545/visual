@@ -1,0 +1,343 @@
+import { Camera, Voice, MediaUplink } from './media.js';
+import { icon, setupVisuals } from './visuals.js';
+
+setupVisuals();
+const $ = id => document.getElementById(id);
+const examples = {
+  en: ["What's in front of me?", "What does this say?", "Where is my water bottle?"],
+  hi: ['मेरे सामने क्या है?', 'इस पर क्या लिखा है?', 'मेरी पानी की बोतल कहाँ है?'],
+  hinglish: ['Mere saamne kya kya hai?', 'Is par kya likha hai?', 'Meri water bottle kidhar hai?']
+};
+let cues = true, cueUntil = 0, cueId = 0;
+let ws = null, ready = false, opening = null, epoch = 0;
+let uplink = null;
+let micOn = false, micBusy = false, thinking = false, speaking = false;
+let camBusy = null, promptBusy = false, timer, frameTask, lastFrameAt = -Infinity, speechAt = 0;
+let lastFrameGeneration = -1;
+let messages = 0, entries = {}, motionTick = 0;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const bars = [...document.querySelectorAll('.wave b')];
+
+function announce(text, audible = true) {
+  $('announcement').textContent = text;
+  if (!audible || !cues || !window.speechSynthesis) return;
+  window.speechSynthesis.cancel();
+  const id = ++cueId;
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = 'en-IN';
+  cueUntil = performance.now() + Math.min(6000, text.length * 68 + 400);
+  utterance.onend = utterance.onerror = () => { if (id === cueId) cueUntil = 0; };
+  window.speechSynthesis.speak(utterance);
+}
+function silenceCue() {
+  ++cueId;
+  window.speechSynthesis?.cancel();
+  cueUntil = 0;
+}
+function notice(text, audible = true) {
+  $('notice').querySelector('span').textContent = text;
+  $('notice').hidden = false;
+  announce(text, audible && !speaking);
+}
+function deviceError(error, device) {
+  switch (error.name) {
+    case 'NotAllowedError': case 'SecurityError': return device + ' access was denied. Allow access in your browser’s site settings, then try again.';
+    case 'NotFoundError': case 'OverconstrainedError': return 'No suitable ' + device.toLowerCase() + ' was found. Check the device and try again.';
+    case 'NotReadableError': return 'The ' + device.toLowerCase() + ' is busy. Close other apps using it and try again.';
+    default: return error.message || (device + ' could not start.');
+  }
+}
+
+const camera = new Camera($('camera'), { onEnded() {
+  control('camera_off'); render(); notice('Camera disconnected. Connect it again or choose Start camera.');
+}});
+const voice = new Voice({
+  onAudio(pcm) {
+    if (micOn && performance.now() >= cueUntil) uplink?.sendAudio(pcm);
+  },
+  onLevel(level) {
+    if (!micOn) return;
+    const now = performance.now();
+    if (level > .08 && now - speechAt > 500 && now - lastFrameAt > 500) captureFrame().catch(frameError);
+    if (level > .08) speechAt = now;
+    if (reducedMotion.matches || now - motionTick < 65) return;
+    motionTick = now;
+    for (let i=0; i<bars.length; i++) {
+      bars[i].style.transform = 'scaleY(' + (.32 + Math.min(1.2,level*3.5)*(.5 + .5*Math.abs(Math.sin(now*.008+i*.6)))) + ')';
+    }
+  },
+  onEnded() { micOn = false; control('audio_end'); render(); notice('Microphone disconnected. Tap the microphone to try again.'); },
+  onPlayback(playing) {
+    speaking = playing;
+    if (playing) { silenceCue(); thinking = false; }
+    render();
+  }
+});
+
+function pill(id, label, active) {
+  const element = $(id);
+  element.lastChild.textContent = label;
+  element.classList.toggle('active', active);
+}
+function render() {
+  const live = !!camera.active, busy = !!camBusy;
+  $('camera').hidden = !live;
+  $('landscape').hidden = $('standby').hidden = live;
+  $('preview').classList.toggle('live', live);
+  $('resolution').textContent = live ? camera.size || 'LIVE' : 'STANDBY';
+  $('feed-label').textContent = live ? (camera.facing === 'user' ? 'FRONT CAMERA' : camera.facing === 'environment' ? 'REAR CAMERA' : 'LIVE CAMERA') : 'CAMERA FEED';
+  pill('camera-state', live ? 'Live' : busy ? 'Starting' : 'Offline', live);
+  $('camera-toggle').disabled = busy;
+  $('camera-toggle').querySelector('span').textContent = live ? 'Stop camera' : busy ? 'Starting camera…' : 'Start camera';
+  $('switch-camera').disabled = !live || busy;
+  let state = 'Idle', title = 'Start listening', hint = 'Tap the microphone to speak.';
+  if ((opening || micBusy) && !micOn && !speaking) {
+    state = 'Starting'; title = 'Getting ready'; hint = 'Connecting your assistant…';
+  } else if (speaking) {
+    state = 'Speaking'; title = 'Drishti is speaking'; hint = micOn ? 'Speak at any time to interrupt.' : 'Tap the microphone to join in.';
+  } else if (thinking) {
+    state = 'Thinking'; title = 'Thinking'; hint = 'Drishti is preparing an answer.';
+  } else if (micOn) {
+    state = 'Listening'; title = 'Listening'; hint = 'Ask a question or a follow-up.';
+  } else if (ready) {
+    state = 'Ready'; title = 'Microphone paused'; hint = 'Tap the microphone to speak.';
+  }
+  pill('assistant-state', state, ready);
+  if ($('voice-label').textContent !== title) {
+    $('voice-label').textContent = title;
+    if (ready) announce(title, false);
+  }
+  $('voice-hint').textContent = hint;
+  $('mic').disabled = micBusy || promptBusy;
+  $('mic').setAttribute('aria-label', micOn ? 'Pause microphone' : 'Start listening');
+  if ($('mic').getAttribute('aria-pressed') !== String(micOn)) {
+    $('mic').setAttribute('aria-pressed', String(micOn));
+    $('mic').innerHTML = icon(micOn ? 'pause' : 'mic');
+  }
+  document.querySelector('.voice-panel').classList.toggle('engaged', ready);
+  document.querySelector('.voice-panel').classList.toggle('speaking', speaking);
+  if (!micOn) bars.forEach(b => b.style.transform = '');
+  $('repeat').disabled = !voice.hasResponse || thinking || speaking;
+  $('stop').disabled = !(live || busy || ready || opening || micBusy || promptBusy);
+  document.querySelectorAll('.prompt').forEach(b => b.disabled = promptBusy || micBusy);
+}
+
+async function useCamera(operation) {
+  if (camBusy) return camBusy;
+  const task = operation === 'switch' ? camera.switchCamera() : camera.start();
+  camBusy = task;
+  render();
+  try { await task; }
+  finally { if (camBusy === task) camBusy = null; render(); }
+}
+function control(type, extra = {}) {
+  if (ready && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({type,...extra}));
+}
+function captureFrame() {
+  if (frameTask) return frameTask;
+  if (!camera.active || !uplink?.canSendFrame()) return Promise.resolve(false);
+  const stream = uplink, generation = camera.generation;
+  const capturedAt = performance.now();
+  const task = camera.frame(performance.now() < stream.compactUntil).then(async frame => {
+    if (!frame) return false;
+    const bytes = await frame.arrayBuffer();
+    if (uplink !== stream || camera.generation !== generation || !stream.sendFrame(bytes)) return false;
+    lastFrameAt = capturedAt;
+    lastFrameGeneration = generation;
+    return true;
+  }).finally(() => { if (frameTask === task) frameTask = null; });
+  frameTask = task;
+  return task;
+}
+function frameError(error) {
+  if (error.name === 'AbortError') return;
+  camera.stop(); control('camera_off'); render(); notice(deviceError(error,'Camera'));
+}
+function transcript(role, text) {
+  const log = $('transcript');
+  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 36;
+  if (!entries[role]) {
+    log.querySelector('.empty')?.remove();
+    const entry = document.createElement('div'), who = document.createElement('b'), body = document.createElement('p');
+    entry.className = 'entry';
+    who.textContent = role === 'user' ? 'You' : 'Drishti';
+    body.lang = $('language').value === 'en' ? 'en' : 'hi';
+    entry.append(who,body); log.append(entry);
+    entries[role] = body;
+    ++messages;
+    $('turn-count').textContent = messages + (messages === 1 ? ' message' : ' messages');
+    if (log.children.length > 200) log.firstElementChild.remove();
+  }
+  entries[role].append(document.createTextNode(text));
+  if (nearBottom) log.scrollTop = log.scrollHeight;
+}
+function receive(message) {
+  switch (message.type) {
+    case 'transcript':
+      if (message.role !== 'user' && message.role !== 'assistant') break;
+      transcript(message.role,message.text);
+      thinking = !speaking; break;
+    case 'interrupted': voice.interrupt(); thinking = false; entries = {}; break;
+    case 'turn_complete': voice.finishTurn(); thinking = false; entries = {}; break;
+    case 'notice': notice(message.message); break;
+    case 'error': endSession(false); notice(message.message); break;
+  }
+  render();
+}
+const cancelled = () => new DOMException('Session ended.', 'AbortError');
+async function connect(session) {
+  const response = await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+  if (session !== epoch) throw cancelled();
+  if (!response.ok) throw new Error('The assistant server is unavailable. Try again shortly.');
+  const status = await response.json();
+  if (session !== epoch) throw cancelled();
+  if (!status.configured) throw new Error('The assistant needs a Gemini API key. Set GEMINI_API_KEY in the server’s .env file and restart the server. Camera preview is available.');
+  const url = new URL('/ws/live',location.href);
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.searchParams.set('language',$('language').value);
+  url.searchParams.set('frame_ack','1');
+  const socket = new WebSocket(url);
+  ws = socket; socket.binaryType = 'arraybuffer';
+  await new Promise((resolve,reject) => {
+    const timeout = setTimeout(() => { reject(new Error('The connection timed out. Check the network and try again.')); socket.close(); },18000);
+    const fail = error => { clearTimeout(timeout); reject(error); };
+    socket.onmessage = event => {
+      if (ws !== socket) return;
+      if (event.data instanceof ArrayBuffer) { voice.play(event.data); return; }
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'ready') {
+        clearTimeout(timeout); ready = true;
+        uplink = new MediaUplink(socket, msg.frame_ack === true, paused => {
+          notice(paused ? 'Audio upload paused while the connection catches up.'
+            : 'Connection recovered. Please repeat any missed speech.', false);
+        });
+        clearInterval(timer);
+        timer = setInterval(() => captureFrame().catch(frameError),1050);
+        captureFrame().catch(frameError); resolve(); render();
+      } else if (msg.type === 'frame_ack') {
+        if (uplink) uplink.framePending = false;
+      } else if (msg.type === 'error' && !ready) {
+        fail(new Error(msg.message));
+      } else receive(msg);
+    };
+    socket.onerror = () => fail(new Error('Could not connect to the assistant. Check the network and try again.'));
+    socket.onclose = () => {
+      fail(ws === socket ? new Error('The assistant connection closed. Start listening to reconnect.') : cancelled());
+      if (ws !== socket || !ready) return;
+      endSession(false); notice('Connection lost. Tap the microphone to start a new conversation.');
+    };
+  });
+}
+function ensureSession() {
+  if (ready) return Promise.resolve();
+  if (opening) return opening;
+  const task = connect(epoch).finally(() => { if (opening === task) opening = null; render(); });
+  opening = task; render(); return task;
+}
+function endSession(releaseCamera = true) {
+  ++epoch;
+  ready = false; micOn = false; micBusy = false; promptBusy = false; thinking = false; speaking = false;
+  opening = null; uplink = null; entries = {}; clearInterval(timer); frameTask = null; lastFrameAt = -Infinity;
+  const socket = ws; ws = null;
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({type:'stop'}));
+  if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
+  silenceCue(); voice.close().catch(() => {});
+  if (releaseCamera) { camera.stop(); camBusy = null; }
+  render();
+}
+
+$('camera-toggle').onclick = async () => {
+  $('notice').hidden = true;
+  if (camera.active) { camera.stop(); control('camera_off'); render(); announce('Camera stopped.'); return; }
+  try { await useCamera('start'); await captureFrame(); announce('Camera started.'); }
+  catch (e) { if (e.name !== 'AbortError') notice(deviceError(e,'Camera')); }
+};
+$('switch-camera').onclick = async () => {
+  control('camera_off'); $('notice').hidden = true;
+  try { await useCamera('switch'); await captureFrame(); announce('Camera switched.'); }
+  catch (e) { if (e.name !== 'AbortError') notice(deviceError(e,'Camera')); }
+};
+$('mic').onclick = async () => {
+  if (micBusy) return;
+  if (micOn) {
+    micOn = false; voice.stopMic(); control('audio_end'); render(); announce('Microphone paused.'); return;
+  }
+  const session = epoch;
+  micBusy = true; $('notice').hidden = true; silenceCue(); render();
+  try {
+    await voice.unlock(); await ensureSession();
+    if (session !== epoch) throw cancelled();
+    await voice.startMic();
+    if (session !== epoch) throw cancelled();
+    micOn = true; announce('Listening.');
+  } catch (e) {
+    if (session === epoch && e.name !== 'AbortError') {
+      if (!ready) endSession(false);
+      notice(deviceError(e,'Microphone'));
+    }
+  } finally { if (session === epoch) micBusy = false; render(); }
+};
+$('stop').onclick = () => { endSession(); $('notice').hidden = true; announce('Assistant stopped. Camera and microphone are off.'); };
+$('repeat').onclick = async () => { await voice.unlock(); voice.repeat(); };
+$('sound').onclick = () => {
+  cues = !cues; silenceCue(); $('sound').setAttribute('aria-pressed',String(cues));
+  $('sound').innerHTML = icon(cues?'volume':'mute') + '<span>Voice cues ' + (cues?'on':'off') + '</span>';
+  announce(cues?'Voice cues on.':'Voice cues off.');
+};
+const prompts = [...document.querySelectorAll('.prompt')];
+$('language').onchange = () => {
+  const lang = $('language').value; control('language',{language:lang});
+  prompts.forEach((button,i) => button.querySelector('small').textContent = '“'+examples[lang][i]+'”');
+  announce('Conversation language changed to '+$('language').selectedOptions[0].textContent+'.');
+};
+prompts.forEach((button,i) => { button.onclick = async () => {
+  if (promptBusy) return;
+  const session = epoch;
+  promptBusy = true; silenceCue(); $('notice').hidden = true; render();
+  try {
+    await voice.unlock(); await ensureSession();
+    if (session !== epoch) throw cancelled();
+    if (!camera.active) await useCamera('start');
+    if (session !== epoch) throw cancelled();
+    // A prompt can coincide with an in-flight periodic image. Give the relay
+    // time to drain, but never submit a visual question against an old view.
+    const deadline = performance.now() + 2500;
+    while (true) {
+      await captureFrame();
+      if (session !== epoch) throw cancelled();
+      if (camera.active && lastFrameGeneration === camera.generation && performance.now() - lastFrameAt < 1200) break;
+      if (!camera.active || performance.now() >= deadline) {
+        notice('A fresh camera image is unavailable. Keep the camera steady and try the prompt again.');
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (session !== epoch) throw cancelled();
+    }
+    voice.interrupt(); entries = {};
+    control('prompt',{text:examples[$('language').value][i]}); thinking = true;
+  } catch (e) {
+    if (session === epoch && e.name !== 'AbortError') {
+      if (!ready) endSession(false);
+      notice(deviceError(e,'Camera'));
+    }
+  } finally { if (session === epoch) promptBusy = false; render(); }
+}; });
+$('notice').querySelector('button').onclick = () => { $('notice').hidden = true; };
+$('help').onclick = () => $('help-dialog').showModal();
+$('close-help').onclick = () => $('help-dialog').close();
+const preview = $('preview');
+function expanded() {
+  const active = !!document.fullscreenElement || preview.classList.contains('expanded');
+  $('expand').setAttribute('aria-label',active?'Exit expanded camera view':'Expand camera view');
+}
+$('expand').onclick = async () => {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  else if (preview.requestFullscreen && !preview.classList.contains('expanded')) {
+    try { await preview.requestFullscreen(); } catch { preview.classList.add('expanded'); }
+  } else preview.classList.toggle('expanded');
+  expanded();
+};
+document.addEventListener('fullscreenchange',expanded);
+document.addEventListener('keydown',e => { if (e.key === 'Escape') { preview.classList.remove('expanded'); expanded(); } });
+window.addEventListener('pagehide',() => endSession());
+render();
