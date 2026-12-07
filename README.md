@@ -1,6 +1,6 @@
 # Drishti AI
 
-Drishti is a voice-first camera assistant for blind and low-vision users. Start the camera, select English, Hindi or Hinglish, and tap the microphone. Ask about the current scene, an object’s position or a piece of text. The microphone stays open through follow-up questions and supports interrupting an answer.
+Drishti is a voice-first camera assistant for blind and low-vision users. Select English, Hindi or Hinglish and choose **Start camera & voice**. When you hear “Listening,” ask about the scene, an object’s position or a piece of text. Drishti detects speech automatically and keeps listening for follow-ups and interruptions.
 
 ## Run locally
 
@@ -46,9 +46,9 @@ Open [Drishti on localhost](http://localhost:8000). The local camera preview wor
 
 ## Use the assistant
 
-1. Choose **Start camera** and allow camera access. Drishti requests the rear lens by default. **Switch camera** selects another lens when available. A camera preview on its own stays in the browser.
-2. Select the response language. Tap the microphone and allow microphone access. With Hinglish selected, try “Mere saamne kya kya hai?” and follow with “Meri notebook kidhar hai?”
-3. Speak while Drishti is answering to interrupt. Tap the microphone again to pause input. Quick prompts can start a camera-based question without microphone access.
+1. Choose **Start camera & voice** and allow camera and microphone access when prompted. Drishti requests the rear lens by default. **Switch camera** selects another lens when available.
+2. Once Drishti is listening, speak naturally. With Hinglish selected, try “Mere saamne kya kya hai?” and follow with “Meri notebook kidhar hai?”
+3. Speak while Drishti is answering to interrupt. Tap the microphone to pause or resume. Camera controls and quick prompts respect a manual pause. A quick prompt can also start a hands-free session and works if microphone access is declined.
 4. Use **Repeat response** to replay the last completed spoken answer. **Voice cues** controls spoken interface announcements separately from Gemini’s voice. Status updates are available to screen readers.
 5. **Stop camera** releases the camera while voice continues. **Stop assistant** releases both devices, closes the session and clears replay audio. The transcript stays available on the page until you refresh. Starting another session starts new model context.
 

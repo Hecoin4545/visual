@@ -11,7 +11,7 @@ const examples = {
 let cues = true, cueUntil = 0, cueId = 0;
 let ws = null, ready = false, opening = null, epoch = 0;
 let uplink = null;
-let micOn = false, micBusy = false, thinking = false, speaking = false;
+let micOn = false, micBusy = false, micPaused = false, thinking = false, speaking = false;
 let camBusy = null, promptBusy = false, timer, frameTask, lastFrameAt = -Infinity, speechAt = 0;
 let lastFrameGeneration = -1;
 let messages = 0, entries = {}, motionTick = 0;
@@ -66,7 +66,7 @@ const voice = new Voice({
       bars[i].style.transform = 'scaleY(' + (.32 + Math.min(1.2,level*3.5)*(.5 + .5*Math.abs(Math.sin(now*.008+i*.6)))) + ')';
     }
   },
-  onEnded() { micOn = false; control('audio_end'); render(); notice('Microphone disconnected. Tap the microphone to try again.'); },
+  onEnded() { micOn = false; micPaused = true; control('audio_end'); render(); notice('Microphone disconnected. Tap the microphone to try again.'); },
   onPlayback(playing) {
     speaking = playing;
     if (playing) { silenceCue(); thinking = false; }
@@ -88,9 +88,9 @@ function render() {
   $('feed-label').textContent = live ? (camera.facing === 'user' ? 'FRONT CAMERA' : camera.facing === 'environment' ? 'REAR CAMERA' : 'LIVE CAMERA') : 'CAMERA FEED';
   pill('camera-state', live ? 'Live' : busy ? 'Starting' : 'Offline', live);
   $('camera-toggle').disabled = busy;
-  $('camera-toggle').querySelector('span').textContent = live ? 'Stop camera' : busy ? 'Starting camera…' : 'Start camera';
+  $('camera-toggle').querySelector('span').textContent = live ? 'Stop camera' : busy ? 'Starting camera…' : micPaused || micOn ? 'Start camera' : 'Start camera & voice';
   $('switch-camera').disabled = !live || busy;
-  let state = 'Idle', title = 'Start listening', hint = 'Tap the microphone to speak.';
+  let state = 'Idle', title = 'Hands-free voice', hint = live ? 'Tap the microphone to retry voice.' : 'Start the camera to talk with Drishti.';
   if ((opening || micBusy) && !micOn && !speaking) {
     state = 'Starting'; title = 'Getting ready'; hint = 'Connecting your assistant…';
   } else if (speaking) {
@@ -236,7 +236,7 @@ function ensureSession() {
 }
 function endSession(releaseCamera = true) {
   ++epoch;
-  ready = false; micOn = false; micBusy = false; promptBusy = false; thinking = false; speaking = false;
+  ready = false; micOn = false; micBusy = false; micPaused = false; promptBusy = false; thinking = false; speaking = false;
   opening = null; uplink = null; entries = {}; clearInterval(timer); frameTask = null; lastFrameAt = -Infinity;
   const socket = ws; ws = null;
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({type:'stop'}));
@@ -249,33 +249,58 @@ function endSession(releaseCamera = true) {
 $('camera-toggle').onclick = async () => {
   $('notice').hidden = true;
   if (camera.active) { camera.stop(); control('camera_off'); render(); announce('Camera stopped.'); return; }
-  try { await useCamera('start'); await captureFrame(); announce('Camera started.'); }
-  catch (e) { if (e.name !== 'AbortError') notice(deviceError(e,'Camera')); }
+  const autoListen = !micPaused && !micOn && !micBusy;
+  const session = epoch;
+  const cameraReady = useCamera('start').then(() => {
+    if (session !== epoch) return false;
+    captureFrame().catch(frameError);
+    if (!autoListen) announce('Camera started.');
+    return true;
+  }, e => {
+    if (session === epoch && e.name !== 'AbortError') notice(deviceError(e,'Camera'));
+    return false;
+  });
+  if (autoListen) await startListening(cameraReady);
+  else await cameraReady;
 };
 $('switch-camera').onclick = async () => {
   control('camera_off'); $('notice').hidden = true;
   try { await useCamera('switch'); await captureFrame(); announce('Camera switched.'); }
   catch (e) { if (e.name !== 'AbortError') notice(deviceError(e,'Camera')); }
 };
-$('mic').onclick = async () => {
-  if (micBusy) return;
-  if (micOn) {
-    micOn = false; voice.stopMic(); control('audio_end'); render(); announce('Microphone paused.'); return;
-  }
+async function startListening(cameraReady = true) {
+  if (micBusy || micOn) return;
   const session = epoch;
   micBusy = true; $('notice').hidden = true; silenceCue(); render();
   try {
-    await voice.unlock(); await ensureSession();
+    // Unlock playback during the start gesture, even if camera permission is still pending.
+    const [canStart] = await Promise.all([cameraReady, voice.unlock()]);
+    if (session !== epoch) return;
+    if (!canStart) {
+      if (!ready) await voice.close();
+      return;
+    }
+    await ensureSession();
     if (session !== epoch) throw cancelled();
     await voice.startMic();
     if (session !== epoch) throw cancelled();
-    micOn = true; announce('Listening.');
+    micOn = true;
+    if (!speaking && !thinking) announce('Listening.');
   } catch (e) {
     if (session === epoch && e.name !== 'AbortError') {
       if (!ready) endSession(false);
+      micPaused = true;
       notice(deviceError(e,'Microphone'));
     }
   } finally { if (session === epoch) micBusy = false; render(); }
+}
+$('mic').onclick = async () => {
+  if (micBusy) return;
+  if (micOn) {
+    micPaused = true; micOn = false; voice.stopMic(); control('audio_end'); render(); announce('Microphone paused.');
+  } else {
+    micPaused = false; await startListening();
+  }
 };
 $('stop').onclick = () => { endSession(); $('notice').hidden = true; announce('Assistant stopped. Camera and microphone are off.'); };
 $('repeat').onclick = async () => { await voice.unlock(); voice.repeat(); };
@@ -315,6 +340,7 @@ prompts.forEach((button,i) => { button.onclick = async () => {
     }
     voice.interrupt(); entries = {};
     control('prompt',{text:examples[$('language').value][i]}); thinking = true;
+    if (!micPaused && !micOn) await startListening();
   } catch (e) {
     if (session === epoch && e.name !== 'AbortError') {
       if (!ready) endSession(false);
