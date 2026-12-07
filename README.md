@@ -50,7 +50,15 @@ Open [Drishti on localhost](http://localhost:8000). The local camera preview wor
 2. Once Drishti is listening, speak naturally. With Hinglish selected, try “Mere saamne kya kya hai?” and follow with “Meri notebook kidhar hai?”
 3. Speak while Drishti is answering to interrupt. Tap the microphone to pause or resume. Camera controls and quick prompts respect a manual pause. A quick prompt can also start a hands-free session and works if microphone access is declined.
 4. Use **Repeat response** to replay the last completed spoken answer. **Voice cues** controls spoken interface announcements separately from Gemini’s voice. Status updates are available to screen readers.
-5. **Stop camera** releases the camera while voice continues. **Stop assistant** releases both devices, closes the session and clears replay audio. The transcript stays available on the page until you refresh. Starting another session starts new model context.
+5. **Stop camera** releases the camera while voice continues. **Stop assistant** releases both devices, closes the session and clears replay audio. You can come back in the same browser and ask “What did you say about my notebook last time?”
+
+## Conversation memory
+
+Drishti saves the text it receives from Gemini’s microphone transcription, questions submitted with quick prompts, and Drishti’s transcribed answers. Each message has a speaker and a UTC timestamp. Interrupted answers and unfinished transcripts are marked. Speech that the provider fails to transcribe cannot be recovered from memory.
+
+Python creates a SQLite database at `data/drishti.sqlite3` on the first live session. Set `DRISHTI_MEMORY_DB` to choose another writable file, or a path on a persistent volume for a hosted deployment. The database retains full message text. A new session starts with excerpts from the 12 latest messages. For earlier topics Gemini can search saved text and retrieve matching excerpts with their neighboring replies. The model is instructed to distinguish remembered descriptions from the current camera view.
+
+An HTTP-only cookie ties history to the browser profile. People sharing one profile share its memory. Other profiles or devices have separate histories. Clearing cookies loses the link to the stored text. The database stays on the server until the operator removes it. The visible transcript shows the current page's conversations.
 
 ## How the live pipeline works
 
@@ -61,7 +69,7 @@ Open [Drishti on localhost](http://localhost:8000). The local camera preview wor
 
 ## Privacy and visual guidance
 
-Drishti uses memory for frames, conversation events and replay audio. It does not write camera footage, audio recordings or transcripts to local storage, a database or server files. Gemini receives the live media during an assistant session. Provider handling and retention depend on the service and account, including any temporary state for live session resumption. [Gemini API terms](https://ai.google.dev/gemini-api/terms)
+Camera frames and replay audio stay in memory. Gemini receives the live media during an assistant session and the saved text excerpts used for recall. Server-side SQLite stores conversation text in plaintext, so keep the database outside public asset directories and restrict filesystem access to the service and its operator. Provider handling and retention depend on the service and account. [Gemini API terms](https://ai.google.dev/gemini-api/terms)
 
 The model is instructed to describe visible evidence, acknowledge uncertainty, quote legible text and suggest moving the camera when framing or focus is poor. A single camera view can miss obstacles, moving traffic and text. Descriptions may be wrong. Drishti cannot establish safe walking distances, clear a route or decide when to cross a road.
 
@@ -85,6 +93,7 @@ The included launch command binds to loopback for personal use. For deployment, 
 ```text
 app/main.py             FastAPI routes, browser origin checks and error handling
 app/live.py             Gemini configuration, streaming, VAD, turns and renewal
+app/memory.py           Browser-scoped SQLite transcript storage and retrieval
 app/vision.py           JPEG validation, resizing and image quality signals
 app/sarvam.py           Optional transcript-to-speech fallback
 static/index.html       Accessible, responsive workspace

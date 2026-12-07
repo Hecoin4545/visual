@@ -1,8 +1,10 @@
 import asyncio
 import io
 import os
+import tempfile
 import unittest
 from contextlib import asynccontextmanager
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
@@ -12,6 +14,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from app.live import live_config
 from app.main import app
+from app import memory
 from app.vision import prepare_frame
 
 
@@ -58,13 +61,18 @@ class RelayTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
-        self.env = patch.dict(os.environ, {"GEMINI_API_KEY": "test-only", "SARVAM_API_KEY": ""})
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.db_path = Path(folder.name) / "memory.sqlite3"
+        self.env = patch.dict(os.environ, {"GEMINI_API_KEY": "test-only", "SARVAM_API_KEY": "",
+                                          "DRISHTI_MEMORY_DB": str(self.db_path)})
         self.env.start()
         self.addCleanup(self.env.stop)
         self.session = FakeSession()
 
         @asynccontextmanager
-        async def fake_connect(language, handle):
+        async def fake_connect(language, handle, memory_enabled=False):
+            self.session.events = asyncio.Queue()
             yield self.session
 
         provider = patch("app.live.connect_provider", fake_connect)
@@ -131,6 +139,104 @@ class RelayTests(unittest.TestCase):
             self.assertEqual(ws.receive_json()["type"], "error")
             with self.assertRaises(WebSocketDisconnect):
                 ws.receive_bytes()
+
+    def test_voice_memory_restored_after_reconnect_and_scoped_to_browser(self):
+        response = self.client.get("/api/status")
+        self.assertIn("HttpOnly", response.headers["set-cookie"])
+        self.assertIn("no-store", response.headers["cache-control"])
+        async def speak(**media):
+            for role, text in [("input", "मेरी नोटबुक "), ("input", "नीली है।"),
+                               ("output", "ठीक है।")]:
+                await self.session.events.put(types.LiveServerMessage(server_content={
+                    role + "_transcription": {"text": text}, "turn_complete": role == "output",
+                }))
+        self.session.send_realtime_input = speak
+        with self.connect("hi") as ws:
+            ws.receive_json()
+            ws.send_bytes(b"\x01\x01\x00")
+            for _ in range(3):
+                self.assertEqual(ws.receive_json()["type"], "transcript")
+            self.assertEqual(ws.receive_json()["message"], "This response has a transcript only.")
+            self.assertEqual(ws.receive_json()["type"], "turn_complete")
+            ws.send_json({"type": "stop"})
+        with self.connect("hi") as ws:
+            ws.receive_json()
+            history = self.session.turns[-1].parts[0].text
+            self.assertIn("मेरी नोटबुक नीली है।", history)
+            self.assertIn("ठीक है।", history)
+            for i in range(7):
+                ws.send_json({"type": "prompt", "text": f"Question {i}"})
+                self.assertEqual(ws.receive_json()["role"], "user")
+                self.assertEqual(ws.receive_json()["role"], "assistant")
+                ws.receive_bytes()
+                ws.receive_bytes()
+                self.assertEqual(ws.receive_json()["type"], "turn_complete")
+            ws.send_json({"type": "stop"})
+
+        async def request_recall(**media):
+            await self.session.events.put(types.LiveServerMessage(server_content={
+                "input_transcription": {"text": "मेरी नोटबुक के बारे में क्या कहा था?"},
+            }))
+            await self.session.events.put(types.LiveServerMessage(tool_call={"function_calls": [{
+                "name": "recall_conversation", "id": "look-up", "args": {"query": "नोटबुक"},
+            }]}))
+        async def respond(*, function_responses):
+            reply, = function_responses
+            self.assertEqual(reply.id, "look-up")
+            matches = reply.response["messages"]
+            text = matches[0]["text"] if matches else "No history"
+            await self.session.events.put(types.LiveServerMessage(server_content={
+                "output_transcription": {"text": text}, "turn_complete": True,
+            }))
+        self.session.send_realtime_input = request_recall
+        self.session.send_tool_response = respond
+        with self.connect("hi") as ws:
+            ws.receive_json()
+            self.assertIn("Question 6", self.session.turns[-1].parts[0].text)
+            self.assertNotIn("नोटबुक", self.session.turns[-1].parts[0].text)
+            ws.send_bytes(b"\x01\x01\x00")
+            self.assertEqual(ws.receive_json()["role"], "user")
+            self.assertEqual(ws.receive_json()["text"], "मेरी नोटबुक नीली है।")
+            ws.send_json({"type": "stop"})
+        with TestClient(app) as other:
+            other.get("/api/status")
+            self.assertNotEqual(other.cookies.get(memory.COOKIE), self.client.cookies.get(memory.COOKIE))
+            with other.websocket_connect("/ws/live", headers=ORIGIN) as ws:
+                ws.receive_json()
+                ws.send_bytes(b"\x01\x01\x00")
+                self.assertEqual(ws.receive_json()["role"], "user")
+                self.assertEqual(ws.receive_json()["text"], "No history")
+                ws.send_json({"type": "stop"})
+
+    def test_partial_transcript_survives_disconnect_and_interruption(self):
+        self.client.get("/api/status")
+        async def speak(**media):
+            for content in ({"output_transcription": {"text": "First fragment"}},
+                            {"interrupted": True, "input_transcription": {"text": "Wait"}}):
+                await self.session.events.put(types.LiveServerMessage(server_content=content))
+        self.session.send_realtime_input = speak
+        with self.connect() as ws:
+            ws.receive_json()
+            ws.send_bytes(b"\x01\x01\x00")
+            self.assertEqual(ws.receive_json()["text"], "First fragment")
+            self.assertEqual(ws.receive_json()["type"], "interrupted")
+            self.assertEqual(ws.receive_json()["text"], "Wait")
+        with self.connect() as ws:
+            ws.receive_json()
+            history = self.session.turns[-1].parts[0].text
+            for expected in ("First fragment", "Wait", '"interrupted"', '"partial"'):
+                self.assertIn(expected, history)
+            ws.send_json({"type": "stop"})
+
+    def test_unavailable_memory_keeps_live_session_usable(self):
+        self.client.get("/api/status")
+        with patch.dict(os.environ, {"DRISHTI_MEMORY_DB": str(self.db_path.parent)}), self.connect() as ws:
+            self.assertFalse(ws.receive_json()["memory_available"])
+            self.assertEqual(ws.receive_json()["type"], "ready")
+            ws.send_json({"type": "prompt", "text": "What is visible?"})
+            self.assertEqual(ws.receive_json()["role"], "user")
+            self.assertEqual(ws.receive_json()["role"], "assistant")
+            ws.send_json({"type": "stop"})
 
     def test_missing_key_leaves_ui_available(self):
         with patch.dict(os.environ, {"GEMINI_API_KEY": ""}):

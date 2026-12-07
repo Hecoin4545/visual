@@ -17,6 +17,8 @@ let lastFrameGeneration = -1;
 let messages = 0, entries = {}, motionTick = 0;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const bars = [...document.querySelectorAll('.wave b')];
+const memoryDescription = $('memory-status').textContent;
+const sessionOnlyDescription = 'Saved memory is unavailable. Follow-ups work within this live session.';
 
 function announce(text, audible = true) {
   $('announcement').textContent = text;
@@ -179,7 +181,9 @@ function receive(message) {
       thinking = !speaking; break;
     case 'interrupted': voice.interrupt(); thinking = false; entries = {}; break;
     case 'turn_complete': voice.finishTurn(); thinking = false; entries = {}; break;
-    case 'notice': notice(message.message); break;
+    case 'notice':
+      if (message.memory_available === false) $('memory-status').textContent = sessionOnlyDescription;
+      notice(message.message); break;
     case 'error': endSession(false); notice(message.message); break;
   }
   render();
@@ -207,6 +211,9 @@ async function connect(session) {
       const msg = JSON.parse(event.data);
       if (msg.type === 'ready') {
         clearTimeout(timeout); ready = true;
+        $('memory-status').textContent = msg.memory_available === false
+          ? sessionOnlyDescription
+          : memoryDescription;
         uplink = new MediaUplink(socket, msg.frame_ack === true, paused => {
           notice(paused ? 'Audio upload paused while the connection catches up.'
             : 'Connection recovered. Please repeat any missed speech.', false);

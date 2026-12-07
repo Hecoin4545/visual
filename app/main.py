@@ -6,10 +6,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
 from .live import LANGUAGES, InvalidInput, configured_model, run_session
+from .memory import COOKIE, new_token, owner_key
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,7 +19,13 @@ app = FastAPI(title="Drishti AI", docs_url=None, redoc_url=None, openapi_url=Non
 
 
 @app.get("/api/status")
-async def status():
+async def status(request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    token = request.cookies.get(COOKIE)
+    if not owner_key(token):
+        token = new_token()
+    response.set_cookie(COOKIE, token, httponly=True, samesite="strict",
+                        secure=request.url.scheme == "https", max_age=365 * 24 * 3600)
     return {"configured": bool(os.getenv("GEMINI_API_KEY")), "model": configured_model()}
 
 
@@ -61,7 +68,7 @@ async def live_socket(ws: WebSocket, language: str = "en", frame_ack: bool = Fal
             await ws.send_json({"type": "error", "message": "The assistant needs a Gemini API key. Set GEMINI_API_KEY in the server's .env file and restart it."})
             await ws.close(code=1011)
             return
-        await run_session(ws, language, frame_ack=frame_ack)
+        await run_session(ws, language, frame_ack=frame_ack, owner=owner_key(ws.cookies.get(COOKIE)))
     except WebSocketDisconnect:
         return
     except Exception as exc:
