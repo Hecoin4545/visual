@@ -52,6 +52,20 @@ Open [Drishti on localhost](http://localhost:8000). The local camera preview wor
 4. Use **Repeat response** to replay the last completed spoken answer. **Voice cues** controls spoken interface announcements separately from Gemini’s voice. Status updates are available to screen readers.
 5. **Stop camera** releases the camera while voice continues. **Stop assistant** releases both devices, closes the session and clears replay audio. You can come back in the same browser and ask “What did you say about my notebook last time?”
 
+## Support check-ins
+
+Open **Support emails**, fill in your name and favorite things, and enable automatic check-in emails for this browser. If you tell Drishti you feel low, lonely or need someone's help, it can ask **hets8949@gmail.com** to contact you and continue the conversation. It can ask what happened or whether an activity you enjoy would help. You can switch emails off and keep using voice support.
+
+To enable delivery, set `SMTP_HOST`, `SMTP_FROM`, `SMTP_USER` and `SMTP_PASSWORD` in the server's private `.env`. Use the sender address and credentials authorized by your mail provider. The defaults are STARTTLS on port 587. For implicit TLS, set `SMTP_SECURITY=ssl` and `SMTP_PORT=465`. Restart Uvicorn after editing the settings.
+
+The recipient is fixed in the backend. The email contains a check-in request and the available name and everyday favorites. If Drishti lacks a name, it asks what name the contact knows you by. You can ask to proceed unnamed. Profile fields are saved in browser storage. The service uses SQLite to suppress duplicate attempts from the same browser for 30 minutes, including after a reconnect. A definite rejection can be retried after a minute. The interface distinguishes mail-server acceptance from failure or uncertain delivery. A recipient may not read the message immediately.
+
+## Camera watches
+
+With the camera running, say **“Let me know when someone appears at the door.”** Point the camera at the doorway and keep the page open. Drishti checks a fresh frame about every five seconds by default. You can specify a different interval in your request. A visible match produces a spoken announcement even while you are quiet. Two clearly absent checks rearm the alert for the next appearance. Stopping or switching the camera ends the watch. You can also say **“stop watching”** or choose **Stop watch**.
+
+Checks use a separate image request to `DRISHTI_WATCH_MODEL` while the watch is active. These requests use Gemini quota. Events outside the view or between checks can be missed. The app does not archive the snapshots. [Watch model specifications](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite)
+
 ## Conversation memory
 
 Drishti saves the text it receives from Gemini’s microphone transcription, questions submitted with quick prompts, and Drishti’s transcribed answers. Each message has a speaker and a UTC timestamp. Interrupted answers and unfinished transcripts are marked. Speech that the provider fails to transcribe cannot be recovered from memory.

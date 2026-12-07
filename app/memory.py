@@ -41,6 +41,9 @@ def initialize(db):
         );
         CREATE INDEX IF NOT EXISTS messages_owner ON messages(owner, id);
         CREATE INDEX IF NOT EXISTS messages_session ON messages(owner, session, id);
+        CREATE TABLE IF NOT EXISTS support_alerts (
+            owner TEXT PRIMARY KEY, attempted INTEGER NOT NULL, status TEXT NOT NULL
+        );
     """)
 
 

@@ -19,6 +19,25 @@ const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const bars = [...document.querySelectorAll('.wave b')];
 const memoryDescription = $('memory-status').textContent;
 const sessionOnlyDescription = 'Saved memory is unavailable. Follow-ups work within this live session.';
+const supportKey = 'drishti-support-preferences';
+try {
+  const saved = JSON.parse(localStorage.getItem(supportKey) || '{}');
+  $('support-enabled').checked = saved.enabled === true;
+  $('support-name').value = saved.name || '';
+  $('support-favorites').value = saved.favorites || '';
+} catch { /* Settings still work for this page if browser storage is unavailable. */ }
+function supportPreferences() {
+  return {enabled: $('support-enabled').checked, name: $('support-name').value.trim(),
+          favorites: $('support-favorites').value.trim()};
+}
+for (const field of ['support-enabled', 'support-name', 'support-favorites']) {
+  $(field).addEventListener('change', () => {
+    const prefs = supportPreferences();
+    try { localStorage.setItem(supportKey, JSON.stringify(prefs)); } catch { /* Session only. */ }
+    control('support_preferences', prefs);
+  });
+}
+$('watch-stop').onclick = () => control('stop_watch');
 
 function announce(text, audible = true) {
   $('announcement').textContent = text;
@@ -181,6 +200,15 @@ function receive(message) {
       thinking = !speaking; break;
     case 'interrupted': voice.interrupt(); thinking = false; entries = {}; break;
     case 'turn_complete': voice.finishTurn(); thinking = false; entries = {}; break;
+    case 'watch_state':
+      $('watch-bar').hidden = !message.condition;
+      $('watch-label').textContent = message.condition ? 'Watching every ' + message.interval_seconds + 's for ' + message.condition : '';
+      announce(message.condition ? $('watch-label').textContent : 'Camera watch stopped.', false);
+      break;
+    case 'watch_alert': notice(message.text, false); break;
+    case 'support_status':
+      $('support-mail-status').textContent = message.message;
+      notice(message.message); break;
     case 'notice':
       if (message.memory_available === false) $('memory-status').textContent = sessionOnlyDescription;
       notice(message.message); break;
@@ -211,6 +239,10 @@ async function connect(session) {
       const msg = JSON.parse(event.data);
       if (msg.type === 'ready') {
         clearTimeout(timeout); ready = true;
+        if ('support_mail_configured' in msg) {
+          $('support-mail-status').textContent = msg.support_mail_configured ? '' : 'An outgoing email sender has not been configured on this server.';
+          control('support_preferences', supportPreferences());
+        }
         $('memory-status').textContent = msg.memory_available === false
           ? sessionOnlyDescription
           : memoryDescription;
@@ -242,6 +274,7 @@ function ensureSession() {
   opening = task; render(); return task;
 }
 function endSession(releaseCamera = true) {
+  $('watch-bar').hidden = true;
   ++epoch;
   ready = false; micOn = false; micBusy = false; micPaused = false; promptBusy = false; thinking = false; speaking = false;
   opening = null; uplink = null; entries = {}; clearInterval(timer); frameTask = null; lastFrameAt = -Infinity;

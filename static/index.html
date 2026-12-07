@@ -41,6 +41,7 @@
         </div>
         <div class="camera-actions"><button class="primary" id="camera-toggle"><i data-icon="video"></i><span>Start camera &amp; voice</span></button>
           <button class="secondary" id="switch-camera" disabled><i data-icon="switch"></i><span>Switch camera</span></button></div>
+        <div id="watch-bar" class="watch-bar" hidden><span id="watch-label"></span><button class="secondary" id="watch-stop">Stop watch</button></div>
       </section>
       <div class="side">
         <section class="panel voice-panel" aria-labelledby="voice-title">
@@ -69,6 +70,13 @@
         <button class="prompt" data-prompt="find"><span class="tile apricot"><i data-icon="search"></i></span><span><strong>Find an object</strong><small>“Where is my water bottle?”</small></span><i data-icon="play"></i></button>
       </div>
     </section>
+    <details class="support-options"><summary>Support emails</summary>
+      <p>Drishti can ask hets8949@gmail.com to contact you when you say you feel low or need someone’s help. The email can include your name and favorite things.</p>
+      <label><input type="checkbox" id="support-enabled"> Enable automatic check-in emails</label>
+      <label>Your name <input id="support-name" maxlength="64" autocomplete="given-name"></label>
+      <label>Favorite things <input id="support-favorites" maxlength="150" placeholder="Music, cricket, a favorite book…"></label>
+      <p id="support-mail-status" role="status"></p>
+    </details>
     <footer><i data-icon="shield"></i><span id="memory-status">Drishti saves conversation text for this browser so you can ask follow-ups later. Camera and audio recordings stay off disk.</span></footer>
   </main>
   <div class="sr" id="announcement" role="status" aria-live="polite" aria-atomic="true"></div>
@@ -77,6 +85,7 @@
     <li><strong>Speak when you hear “Listening.”</strong> Ask in English, Hindi or Hinglish. You can ask follow-ups or interrupt Drishti mid-answer. Tap the microphone to pause or resume listening.</li>
     <li><strong>Ask a follow-up.</strong> Keep the camera steady for text. Quick prompts also work with the microphone paused.</li></ol>
     <p>Use Repeat response to hear the last answer again. Stop assistant releases the microphone and camera and ends the live session.</p>
+    <p>Try “Let me know when someone appears at the door.” Keep the camera facing the doorway and the page open. Drishti checks about every five seconds and announces a visible match. Say “stop watching” to end the watch.</p>
     <p>Descriptions can be mistaken. Use your usual mobility aids and trusted assistance for navigation and road crossings.</p>
   </dialog>
 </body>

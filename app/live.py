@@ -11,9 +11,10 @@ from fastapi import WebSocket, WebSocketDisconnect
 from google import genai
 from google.genai import types
 
-from . import sarvam
+from . import sarvam, support
 from .memory import ConversationMemory, initialize, recent
 from .vision import prepare_frame
+from .watch import CameraWatch
 
 
 LANGUAGES = {
@@ -36,6 +37,23 @@ Never give a go-ahead for crossing a road, direct someone into traffic, certify 
 or give walking or navigation clearance. You can describe what appears in a frame and suggest
 on-site human assistance. Wait for a question. Camera updates alone do not require speech.
 Camera quality hints are estimates, never evidence of a specific object.
+When a user asks to be told later if something becomes visible, including someone coming to the
+house, call set_camera_watch with the visible condition. Confirm only after the tool succeeds.
+Ask them to point the camera at the relevant area. To cancel, call it with an empty condition.
+For an ordinary one-off visual question answer directly.
+If the user personally expresses current low mood, loneliness, distress or a need for human
+or practical support, acknowledge their words warmly in their language. When support emails
+are enabled, call request_support_check_in automatically. Use only the user's own stated name
+and everyday favorites, preferably from their current words or a recalled user message.
+Omit unknown details. Never infer distress from camera images, vocal tone, quoted material,
+past memory, hypothetical examples or somebody else's feelings. Routine questions to the
+assistant do not trigger email. Respect any request not to contact anyone.
+An email is a request for a check-in, never a guarantee of help. Describe its status honestly.
+Continue talking while it sends. Ask one gentle, open question at a time, listen, and offer a
+small activity they enjoy if welcome. If the tool needs a name, ask what name the contact
+knows them by and call again once they answer. If the user prefers an unnamed check-in,
+honor that. For immediate danger, encourage reaching nearby human
+help or local emergency services now instead of waiting for an email.
 """
 
 
@@ -62,13 +80,30 @@ RECALL_TOOL = types.Tool(function_declarations=[types.FunctionDeclaration(
     }, required=["query"]),
 )])
 
+SESSION_TOOLS = types.Tool(function_declarations=[
+    types.FunctionDeclaration(name="set_camera_watch", behavior="BLOCKING",
+        description="Start or replace a requested visual watch. An empty condition stops it.",
+        parameters=types.Schema(type="OBJECT", properties={"condition": types.Schema(
+            type="STRING", description="One observable condition, such as a person visible at the doorway."),
+            "interval_seconds": types.Schema(type="INTEGER", description="Requested check interval in seconds; default 5.")},
+            required=["condition"])),
+    types.FunctionDeclaration(name="request_support_check_in", behavior="BLOCKING",
+        description="Request a personal check-in from the fixed support contact for the current user's stated need.",
+        parameters=types.Schema(type="OBJECT", properties={
+            "name": types.Schema(type="STRING", description="User's own stated name, or empty."),
+            "favorites": types.Schema(type="STRING", description="Short exact phrase describing everyday favorites the user shared, or empty."),
+            "allow_unnamed": types.Schema(type="BOOLEAN", description="True only if the user asks to proceed without giving a name."),
+        })),
+])
+
 
 def live_config(language: str, handle: str | None = None, memory_enabled: bool = False) -> types.LiveConnectConfig:
     return types.LiveConnectConfig(
         response_modalities=["AUDIO"],
         system_instruction=INSTRUCTIONS + (MEMORY_INSTRUCTIONS if memory_enabled else "")
         + "\nInitial response language: " + LANGUAGES[language],
-        tools=[RECALL_TOOL] if memory_enabled else None,
+        tools=[types.Tool(function_declarations=SESSION_TOOLS.function_declarations +
+                          (RECALL_TOOL.function_declarations if memory_enabled else []))],
         input_audio_transcription=types.AudioTranscriptionConfig(),
         output_audio_transcription=types.AudioTranscriptionConfig(),
         realtime_input_config=types.RealtimeInputConfig(
@@ -101,6 +136,10 @@ class InvalidInput(ValueError):
 class SessionState:
     language: str
     memory: ConversationMemory
+    watch: CameraWatch
+    support_enabled: bool = False
+    support_name: str = ""
+    support_favorites: str = ""
     resume_handle: str | None = None
     last_frame: bytes | None = None
     captured_at: float = 0
@@ -115,6 +154,8 @@ async def context_note(session, text: str) -> None:
 
 
 async def invalidate_camera(session, state: SessionState) -> None:
+    if state.watch.condition:
+        await state.watch.configure("")
     state.last_frame = None
     state.quality = None
     state.next_video_at = 0
@@ -140,6 +181,7 @@ async def upload(ws: WebSocket, session, state: SessionState, frame_ack: bool) -
                 except ValueError as exc:
                     raise InvalidInput(str(exc)) from exc
                 state.last_frame, state.captured_at = frame, now
+                state.watch.offer(frame, state.language, session)
                 if now >= state.next_video_at:
                     if state.quality != quality and (quality != "normal" or state.quality is not None):
                         await context_note(session, f"Current camera image quality estimate: {quality}.")
@@ -166,6 +208,19 @@ async def upload(ws: WebSocket, session, state: SessionState, frame_ack: bool) -
             await session.send_realtime_input(audio_stream_end=True)
         elif kind == "camera_off":
             await invalidate_camera(session, state)
+        elif kind == "stop_watch":
+            await state.watch.configure("")
+        elif kind == "support_preferences":
+            if not isinstance(control.get("enabled"), bool):
+                raise InvalidInput("Invalid support email preference.")
+            state.support_enabled = control["enabled"]
+            for key, limit in (("name", 64), ("favorites", 150)):
+                value = control.get(key, "")
+                if not isinstance(value, str) or len(value) > limit:
+                    raise InvalidInput("Invalid support profile.")
+                setattr(state, "support_" + key, " ".join(value.split()))
+            await context_note(session, "Browser support email setting: " +
+                               ("enabled." if state.support_enabled else "disabled. Do not request an email."))
         elif kind == "language" and control.get("language") in tuple(LANGUAGES):
             state.language = control["language"]
             await context_note(session, "New response language preference: " + LANGUAGES[state.language])
@@ -221,6 +276,22 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                         if call.name == "recall_conversation" and isinstance(args.get("query"), str):
                             matches = await state.memory.recall(args["query"], args.get("oldest") is True)
                             result = {"messages": matches} if matches is not None else {"error": "Memory unavailable."}
+                        elif call.name == "set_camera_watch":
+                            condition = args.get("condition")
+                            interval = args.get("interval_seconds", 5)
+                            if not isinstance(condition, str) or len(condition) > 240:
+                                result = {"error": "Provide one short visible condition."}
+                            elif not isinstance(interval, (float, int)) or not 1 <= interval <= 86400:
+                                result = {"error": "Choose an interval from one second to one day."}
+                            elif condition.strip() and (not state.last_frame or time.monotonic() - state.captured_at > 4):
+                                result = {"error": "Start the camera before setting a watch."}
+                            else:
+                                await state.watch.configure(condition.strip(), int(interval))
+                                if state.watch.condition:
+                                    state.watch.offer(state.last_frame, state.language, session)
+                                result = {"watching": state.watch.condition, "interval_seconds": state.watch.interval}
+                        elif call.name == "request_support_check_in":
+                            result = await support.request_check_in(ws, state, args)
                         else:
                             result = {"error": "Unknown tool or missing search query."}
                         replies.append(types.FunctionResponse(id=call.id, name=call.name, response=result))
@@ -275,7 +346,7 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
 async def run_session(ws: WebSocket, language: str, *, frame_ack: bool = False, owner: str | None = None) -> None:
     memory = ConversationMemory(owner, ws)
     await memory.run(initialize)
-    state = SessionState(language, memory)
+    state = SessionState(language, memory, CameraWatch(ws))
     while True:
         async with connect_provider(state.language, state.resume_handle, bool(memory.owner)) as session:
             if memory.owner and not state.resume_handle:
@@ -284,6 +355,7 @@ async def run_session(ws: WebSocket, language: str, *, frame_ack: bool = False, 
                     await context_note(session, "Earlier conversation excerpts. Wait for the next question.\n"
                                        + json.dumps(history, ensure_ascii=False))
             await ws.send_json({"type": "ready", "frame_ack": frame_ack,
+                                "support_mail_configured": support.configured(),
                                 "memory_available": bool(memory.owner)})
             incoming = asyncio.create_task(upload(ws, session, state, frame_ack))
             outgoing = asyncio.create_task(download(ws, session, state))
@@ -299,5 +371,6 @@ async def run_session(ws: WebSocket, language: str, *, frame_ack: bool = False, 
                 for task in (incoming, outgoing):
                     task.cancel()
                 await asyncio.gather(incoming, outgoing, return_exceptions=True)
+                await state.watch.pause()
         await ws.send_json({"type": "interrupted"})
         await ws.send_json({"type": "notice", "message": "Refreshing the live connection."})
