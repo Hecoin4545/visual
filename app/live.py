@@ -37,6 +37,7 @@ Never give a go-ahead for crossing a road, direct someone into traffic, certify 
 or give walking or navigation clearance. You can describe what appears in a frame and suggest
 on-site human assistance. Wait for a question. Camera updates alone do not require speech.
 Camera quality hints are estimates, never evidence of a specific object.
+Focus only on the primary speaker's voice. Ignore background noise, distant voices, or ambient sounds.
 When a user asks to be told later if something becomes visible, including someone coming to the
 house, call set_camera_watch with the visible condition. Confirm only after the tool succeeds.
 Ask them to point the camera at the relevant area. To cancel, call it with an empty condition.
@@ -108,7 +109,10 @@ def live_config(language: str, handle: str | None = None, memory_enabled: bool =
         output_audio_transcription=types.AudioTranscriptionConfig(),
         realtime_input_config=types.RealtimeInputConfig(
             automatic_activity_detection=types.AutomaticActivityDetection(
-                disabled=False, prefix_padding_ms=220, silence_duration_ms=650,
+                disabled=False,
+                start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_LOW,
+                prefix_padding_ms=220,
+                silence_duration_ms=650,
             ),
             activity_handling="START_OF_ACTIVITY_INTERRUPTS",
             turn_coverage="TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO",

@@ -1,3 +1,4 @@
+import { NoiseSuppressor } from "./noise-suppressor.js";
 import { SpeechEndpoint } from "./speech-endpoint.js";
 
 const WORKLET = new URL("./pcm-worklet.js", import.meta.url);
@@ -8,6 +9,7 @@ const cancelled = () => new DOMException("Device request cancelled.", "AbortErro
 const MAX_FRAME_BYTES = 128 * 1024;
 const VIDEO_QUEUE_LIMIT = 16 * 1024;
 const AUDIO_QUEUE_LIMIT = 192 * 1024;
+const PRE_ROLL_CHUNKS = 6;
 
 export class MediaUplink {
   constructor(socket, frameAck, onAudioGap) {
@@ -18,6 +20,7 @@ export class MediaUplink {
     this.compactUntil = 0;
     this.audioGap = false;
     this.endpoint = new SpeechEndpoint();
+    this.preRoll = [];
   }
 
   canSendFrame() {
@@ -52,13 +55,14 @@ export class MediaUplink {
   }
 
   endAudio() {
+    this.preRoll.length = 0;
     this.endpoint.resetTurn();
     if (this.socket.readyState === WebSocket.OPEN) {
       this.socket.send(JSON.stringify({type: 'audio_end'}));
     }
   }
 
-  sendAudio(bytes, rms) {
+  sendAudio(bytes, rms, speechBand = true) {
     if (this.socket.readyState !== WebSocket.OPEN) return;
     const queued = this.socket.bufferedAmount;
     if (queued + bytes.byteLength + 1 > AUDIO_QUEUE_LIMIT) {
@@ -73,10 +77,25 @@ export class MediaUplink {
       if (queued > VIDEO_QUEUE_LIMIT) return;
       this.resumeAfterGap();
     }
-    this.sendPacket(1, bytes);
-    if (Number.isFinite(rms) && this.endpoint.update(rms, bytes.byteLength / 2)) {
-      this.endAudio();
+    if (!Number.isFinite(rms)) {
+      this.sendPacket(1, bytes);
+      return;
     }
+    const wasActive = this.endpoint.active;
+    if (this.endpoint.update(rms, bytes.byteLength / 2, speechBand)) {
+      this.endAudio();
+      return;
+    }
+    if (!this.endpoint.active) {
+      this.preRoll.push(bytes);
+      if (this.preRoll.length > PRE_ROLL_CHUNKS) this.preRoll.shift();
+      return;
+    }
+    if (!wasActive) {
+      for (const chunk of this.preRoll) this.sendPacket(1, chunk);
+      this.preRoll.length = 0;
+    }
+    this.sendPacket(1, bytes);
   }
 }
 
@@ -278,7 +297,7 @@ export class Voice {
     }
     if (generation !== this.micGeneration) throw cancelled();
     const stream = await devices().getUserMedia({ audio: {
-      channelCount: { ideal: 1 }, echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+      channelCount: { ideal: 1 }, echoCancellation: true, noiseSuppression: true, autoGainControl: false,
     }, video: false });
     if (generation !== this.micGeneration) {
       stopTracks(stream);
@@ -290,11 +309,13 @@ export class Voice {
         channelCount: 1, channelCountMode: "explicit", outputChannelCount: [1],
       });
       this.capture = capture;
+      this.suppressor = new NoiseSuppressor();
       this.input = context.createMediaStreamSource(stream);
       capture.port.onmessage = ({ data }) => {
         if (generation !== this.micGeneration) return;
-        this.onAudio?.(data.pcm, data.rms);
-        this.onLevel?.(data.level);
+        const clean = this.suppressor.process(data.pcm);
+        this.onAudio?.(clean.pcm, clean.rms, clean.speechBand);
+        this.onLevel?.(clean.level);
       };
       const lost = () => {
         if (generation !== this.micGeneration) return;
@@ -303,7 +324,21 @@ export class Voice {
       };
       stream.getAudioTracks()[0].onended = lost;
       capture.onprocessorerror = lost;
-      this.input.connect(capture);
+      if (typeof context.createBiquadFilter === "function") {
+        this.highpass = context.createBiquadFilter();
+        this.highpass.type = "highpass";
+        this.highpass.frequency.value = 110;
+        this.highpass.Q.value = 0.707;
+        this.lowpass = context.createBiquadFilter();
+        this.lowpass.type = "lowpass";
+        this.lowpass.frequency.value = 7200;
+        this.lowpass.Q.value = 0.707;
+        this.input.connect(this.highpass);
+        this.highpass.connect(this.lowpass);
+        this.lowpass.connect(capture);
+      } else {
+        this.input.connect(capture);
+      }
       capture.connect(context.destination);
     } catch (error) {
       this.stopMic();
@@ -317,6 +352,11 @@ export class Voice {
     this.micStream = null;
     this.input?.disconnect();
     this.input = null;
+    this.highpass?.disconnect();
+    this.highpass = null;
+    this.lowpass?.disconnect();
+    this.lowpass = null;
+    this.suppressor = null;
     if (this.capture) {
       this.capture.disconnect();
       this.capture.port.onmessage = null;

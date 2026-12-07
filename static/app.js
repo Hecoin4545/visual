@@ -73,8 +73,8 @@ const camera = new Camera($('camera'), { onEnded() {
   control('camera_off'); render(); notice('Camera disconnected. Connect it again or choose Start camera.');
 }});
 const voice = new Voice({
-  onAudio(pcm, rms) {
-    if (micOn && performance.now() >= cueUntil) uplink?.sendAudio(pcm, rms);
+  onAudio(pcm, rms, speechBand) {
+    if (micOn && performance.now() >= cueUntil) uplink?.sendAudio(pcm, rms, speechBand);
   },
   onLevel(level) {
     if (!micOn) return;

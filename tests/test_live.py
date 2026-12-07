@@ -255,5 +255,10 @@ class RelayTests(unittest.TestCase):
         config = live_config("hinglish")
         self.assertEqual(config.response_modalities, ["AUDIO"])
         self.assertFalse(config.realtime_input_config.automatic_activity_detection.disabled)
+        self.assertEqual(
+            config.realtime_input_config.automatic_activity_detection.start_of_speech_sensitivity,
+            types.StartSensitivity.START_SENSITIVITY_LOW,
+        )
         self.assertIsNotNone(config.context_window_compression)
         self.assertIn("Hinglish", config.system_instruction)
+        self.assertIn("primary speaker", config.system_instruction)

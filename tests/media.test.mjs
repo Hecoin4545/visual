@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import { Camera, MediaUplink, Voice } from "../static/media.js";
+import { NoiseSuppressor } from "../static/noise-suppressor.js";
 
 const workletSource = await readFile(new URL("../static/pcm-worklet.js", import.meta.url), "utf8");
 
@@ -30,7 +31,78 @@ test("two questions end on pauses with the microphone streaming throughout", () 
   feed(0.004, 8); // a soft follow-up, on the same uplink
   feed(0.0007, 25);
   assert.deepEqual(ends(), ["audio_end", "audio_end"]);
-  assert.ok(packets.at(-1) instanceof Uint8Array);
+  assert.equal(packets.at(-1), '{"type":"audio_end"}');
+  const audioPackets = packets.filter(p => p instanceof Uint8Array);
+  // Pre-roll + speech chunks only; 60 idle chunks, the click, and post-turn noise are gated out.
+  assert.ok(audioPackets.length < 110);
+});
+
+test("background noise, clicks, non-speech bands, and distant chatter stay gated out", () => {
+  const packets = [];
+  const socket = { readyState: WebSocket.OPEN, bufferedAmount: 0, send: p => packets.push(p) };
+  const uplink = new MediaUplink(socket, false, () => assert.fail("Unexpected gap"));
+  const pcm = new ArrayBuffer(1280);
+  // Steady room noise + non-speech-band noise + brief click never open the gate.
+  for (let i = 0; i < 40; i++) uplink.sendAudio(pcm, 0.006, true);
+  for (let i = 0; i < 15; i++) uplink.sendAudio(pcm, 0.05, false); // rumble / hiss
+  uplink.sendAudio(pcm, 0.08, true); // 40 ms click
+  for (let i = 0; i < 10; i++) uplink.sendAudio(pcm, 0.006, true);
+  assert.equal(packets.length, 0);
+
+  // Loud primary speaker opens the gate and flushes pre-roll + speech.
+  for (let i = 0; i < 10; i++) uplink.sendAudio(pcm, 0.12, true);
+  for (let i = 0; i < 20; i++) uplink.sendAudio(pcm, 0.006, true);
+  assert.equal(packets.filter(p => typeof p === "string").length, 1);
+  const countAfterFirst = packets.length;
+
+  // Distant background voice much quieter than the primary speaker stays ignored.
+  for (let i = 0; i < 15; i++) uplink.sendAudio(pcm, 0.009, true);
+  assert.equal(packets.length, countAfterFirst);
+});
+
+test("noise suppressor attenuates background noise while preserving speech harmonics", () => {
+  const suppressor = new NoiseSuppressor();
+  const makeChunk = (fn) => {
+    const pcm = new Int16Array(640);
+    for (let i = 0; i < 640; i++) {
+      const sample = Math.max(-1, Math.min(1, fn(i)));
+      pcm[i] = Math.round(sample * (sample < 0 ? 32768 : 32767));
+    }
+    return pcm.buffer;
+  };
+  let phase = 0;
+  const nextPhase = () => (phase++) / 16000;
+
+  // Pseudo-random stationary noise + 60 Hz hum
+  let seed = 1337;
+  const noiseAt = (t) => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const white = (seed / 0xffffffff) * 2 - 1;
+    return 0.04 * white + 0.05 * Math.sin(2 * Math.PI * 60 * t);
+  };
+
+  let lastNoise = null;
+  for (let i = 0; i < 25; i++) {
+    lastNoise = suppressor.process(makeChunk(() => noiseAt(nextPhase())));
+  }
+  assert.ok(lastNoise.rms < 0.015, `expected noise rms < 0.015, got ${lastNoise.rms}`);
+  assert.equal(lastNoise.speechBand, false);
+  assert.equal(lastNoise.level, 0);
+
+  // Main voice (400 Hz + 900 Hz + 1700 Hz) over the same background noise
+  let lastSpeech = null;
+  for (let i = 0; i < 15; i++) {
+    lastSpeech = suppressor.process(makeChunk(() => {
+      const t = nextPhase();
+      return noiseAt(t)
+        + 0.18 * Math.sin(2 * Math.PI * 400 * t)
+        + 0.12 * Math.sin(2 * Math.PI * 900 * t)
+        + 0.06 * Math.sin(2 * Math.PI * 1700 * t);
+    }));
+  }
+  assert.ok(lastSpeech.rms > 0.08, `expected speech rms > 0.08, got ${lastSpeech.rms}`);
+  assert.equal(lastSpeech.speechBand, true);
+  assert.ok(lastSpeech.level > 0.4);
 });
 
 test("a return to steady room noise ends the utterance", () => {
