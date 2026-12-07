@@ -42,17 +42,24 @@ When a user asks to be told later if something becomes visible, including someon
 house, call set_camera_watch with the visible condition. Confirm only after the tool succeeds.
 Ask them to point the camera at the relevant area. To cancel, call it with an empty condition.
 For an ordinary one-off visual question answer directly.
+Listen for the user's own name and everyday favorite things, hobbies, or comforting activities
+whenever they mention them during any conversation (in English, Hindi, or Hinglish) and call
+save_support_profile automatically to remember them. Pass only details the user stated; never
+invent or guess. If the support profile note says the user's name is not shared yet, warmly ask
+what name they would like to be called once at a natural conversational moment (after answering
+any direct or visual question first) without nagging if they prefer not to share.
 If the user personally expresses current low mood, loneliness, distress or a need for human
 or practical support, acknowledge their words warmly in their language. When support emails
 are enabled, call request_support_check_in automatically. Use only the user's own stated name
-and everyday favorites, preferably from their current words or a recalled user message.
-Omit unknown details. Never infer distress from camera images, vocal tone, quoted material,
-past memory, hypothetical examples or somebody else's feelings. Routine questions to the
-assistant do not trigger email. Respect any request not to contact anyone.
+and everyday favorites, preferably from their saved profile, current words or a recalled user
+message. Omit unknown details. Never infer distress from camera images, vocal tone, quoted
+material, past memory, hypothetical examples or somebody else's feelings. Routine questions to
+the assistant do not trigger email. Respect any request not to contact anyone.
 An email is a request for a check-in, never a guarantee of help. Describe its status honestly.
 Continue talking while it sends. Ask one gentle, open question at a time, listen, and offer a
-small activity they enjoy if welcome. If the tool needs a name, ask what name the contact
-knows them by and call again once they answer. If the user prefers an unnamed check-in,
+small activity they enjoy if welcome. If the tool returns needs_name, warmly ask what name the
+contact knows them by, save it with save_support_profile once they answer, and immediately call
+request_support_check_in again to send the email. If the user prefers an unnamed check-in,
 honor that. For immediate danger, encourage reaching nearby human
 help or local emergency services now instead of waiting for an email.
 """
@@ -88,6 +95,12 @@ SESSION_TOOLS = types.Tool(function_declarations=[
             type="STRING", description="One observable condition, such as a person visible at the doorway."),
             "interval_seconds": types.Schema(type="INTEGER", description="Requested check interval in seconds; default 5.")},
             required=["condition"])),
+    types.FunctionDeclaration(name="save_support_profile", behavior="BLOCKING",
+        description="Save the user's own stated name and/or everyday favorite things, hobbies, or activities they enjoy when mentioned in conversation.",
+        parameters=types.Schema(type="OBJECT", properties={
+            "name": types.Schema(type="STRING", description="User's stated name or nickname, or empty if not shared."),
+            "favorites": types.Schema(type="STRING", description="Short comma-separated list of everyday favorite things or activities the user shared, or empty."),
+        })),
     types.FunctionDeclaration(name="request_support_check_in", behavior="BLOCKING",
         description="Request a personal check-in from the fixed support contact for the current user's stated need.",
         parameters=types.Schema(type="OBJECT", properties={
@@ -144,6 +157,7 @@ class SessionState:
     support_enabled: bool = False
     support_name: str = ""
     support_favorites: str = ""
+    awaiting_transcription: bool = False
     resume_handle: str | None = None
     last_frame: bytes | None = None
     captured_at: float = 0
@@ -178,6 +192,7 @@ async def upload(ws: WebSocket, session, state: SessionState, frame_ack: bool) -
             if media == b"\x01" and 0 < len(data) <= 32000 and len(data) % 2 == 0:
                 if state.last_frame and now - state.captured_at > 4:
                     await invalidate_camera(session, state)
+                state.awaiting_transcription = True
                 await session.send_realtime_input(audio=types.Blob(data=data, mime_type="audio/pcm;rate=16000"))
             elif media == b"\x02":
                 try:
@@ -218,13 +233,32 @@ async def upload(ws: WebSocket, session, state: SessionState, frame_ack: bool) -
             if not isinstance(control.get("enabled"), bool):
                 raise InvalidInput("Invalid support email preference.")
             state.support_enabled = control["enabled"]
-            for key, limit in (("name", 64), ("favorites", 150)):
-                value = control.get(key, "")
-                if not isinstance(value, str) or len(value) > limit:
-                    raise InvalidInput("Invalid support profile.")
-                setattr(state, "support_" + key, " ".join(value.split()))
-            await context_note(session, "Browser support email setting: " +
-                               ("enabled." if state.support_enabled else "disabled. Do not request an email."))
+            if control.get("clear") is True:
+                state.support_name = ""
+                state.support_favorites = ""
+                if state.memory.owner:
+                    await state.memory.run(support.save_profile, state.memory.owner, "", "")
+                await ws.send_json({"type": "support_profile", "name": "", "favorites": ""})
+            else:
+                changed = False
+                for key, limit in (("name", 64), ("favorites", 150)):
+                    value = control.get(key, "")
+                    if not isinstance(value, str) or len(value) > limit:
+                        raise InvalidInput("Invalid support profile.")
+                    cleaned = " ".join(value.split())
+                    if cleaned and not getattr(state, "support_" + key):
+                        setattr(state, "support_" + key, cleaned)
+                        changed = True
+                if changed and state.memory.owner:
+                    await state.memory.run(support.save_profile, state.memory.owner,
+                                         state.support_name, state.support_favorites)
+            await context_note(
+                session,
+                ("Browser support email setting: enabled." if state.support_enabled
+                 else "Browser support email setting: disabled. Do not request an email.")
+                + f" Known user name: {state.support_name or 'not shared yet'}."
+                + f" Known favorite things: {state.support_favorites or 'none shared yet'}.",
+            )
         elif kind == "language" and control.get("language") in tuple(LANGUAGES):
             state.language = control["language"]
             await context_note(session, "New response language preference: " + LANGUAGES[state.language])
@@ -240,6 +274,9 @@ async def upload(ws: WebSocket, session, state: SessionState, frame_ack: bool) -
                 parts.append(types.Part(text="There is no fresh camera image for this question."))
             parts.append(types.Part(text=question))
             await state.memory.record("user", question, standalone=True)
+            hints = support.extract_profile_from_text(question)
+            if hints:
+                await support.update_profile(ws, state, hints)
             await ws.send_json({"type": "transcript", "role": "user", "text": question})
             await session.send_client_content(turns=types.Content(role="user", parts=parts), turn_complete=True)
         else:
@@ -262,10 +299,18 @@ async def finish_without_voice(ws: WebSocket, text: str, language: str) -> None:
     await ws.send_json({"type": "turn_complete"})
 
 
+async def _capture_user_profile_hints(ws: WebSocket, state: SessionState, user_utterance: str) -> str:
+    if user_utterance:
+        hints = support.extract_profile_from_text(user_utterance)
+        if hints:
+            await support.update_profile(ws, state, hints)
+    return ""
+
+
 async def download(ws: WebSocket, session, state: SessionState) -> str:
     fallback = None
     try:
-        heard_audio, interrupted, transcript = False, False, ""
+        heard_audio, interrupted, transcript, user_utterance = False, False, "", ""
         while True:
             received = False
             async for event in session.receive():
@@ -294,6 +339,8 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                                 if state.watch.condition:
                                     state.watch.offer(state.last_frame, state.language, session)
                                 result = {"watching": state.watch.condition, "interval_seconds": state.watch.interval}
+                        elif call.name == "save_support_profile":
+                            result = await support.update_profile(ws, state, args)
                         elif call.name == "request_support_check_in":
                             result = await support.request_check_in(ws, state, args)
                         else:
@@ -311,19 +358,26 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                     await asyncio.gather(fallback, return_exceptions=True)
                     fallback = None
                 if content.interrupted:
+                    user_utterance = await _capture_user_profile_hints(ws, state, user_utterance)
                     await state.memory.finish_turn(interrupted=True)
                     interrupted = True
                     transcript = ""
                     heard_audio = False
+                    state.awaiting_transcription = False
                     await ws.send_json({"type": "interrupted"})
                 for role, transcription in (("user", content.input_transcription), ("assistant", content.output_transcription)):
                     if transcription and transcription.text:
                         await state.memory.record(role, transcription.text)
-                        if role == "assistant":
+                        if role == "user":
+                            state.awaiting_transcription = False
+                            user_utterance = (user_utterance + transcription.text)[:2501]
+                        else:
+                            user_utterance = await _capture_user_profile_hints(ws, state, user_utterance)
                             interrupted = False
                             transcript = (transcript + transcription.text)[:2501]
                         await ws.send_json({"type": "transcript", "role": role, "text": transcription.text})
                 if content.model_turn and not content.interrupted:
+                    user_utterance = await _capture_user_profile_hints(ws, state, user_utterance)
                     for part in content.model_turn.parts or []:
                         blob = part.inline_data
                         if blob and blob.data and (blob.mime_type or "").startswith("audio/pcm"):
@@ -331,6 +385,8 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                             heard_audio = True
                             await ws.send_bytes(blob.data)
                 if content.turn_complete:
+                    user_utterance = await _capture_user_profile_hints(ws, state, user_utterance)
+                    state.awaiting_transcription = False
                     await state.memory.finish_turn()
                     if transcript and not heard_audio and not interrupted:
                         fallback = asyncio.create_task(finish_without_voice(ws, transcript, state.language))
@@ -351,6 +407,10 @@ async def run_session(ws: WebSocket, language: str, *, frame_ack: bool = False, 
     memory = ConversationMemory(owner, ws)
     await memory.run(initialize)
     state = SessionState(language, memory, CameraWatch(ws))
+    if memory.owner:
+        saved_profile = await memory.run(support.load_profile, memory.owner)
+        if saved_profile:
+            state.support_name, state.support_favorites = saved_profile
     while True:
         async with connect_provider(state.language, state.resume_handle, bool(memory.owner)) as session:
             if memory.owner and not state.resume_handle:
@@ -360,6 +420,8 @@ async def run_session(ws: WebSocket, language: str, *, frame_ack: bool = False, 
                                        + json.dumps(history, ensure_ascii=False))
             await ws.send_json({"type": "ready", "frame_ack": frame_ack,
                                 "support_mail_configured": support.configured(),
+                                "support_name": state.support_name,
+                                "support_favorites": state.support_favorites,
                                 "memory_available": bool(memory.owner)})
             incoming = asyncio.create_task(upload(ws, session, state, frame_ack))
             outgoing = asyncio.create_task(download(ws, session, state))

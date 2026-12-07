@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from contextlib import asynccontextmanager
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi.testclient import TestClient
 from google.genai import types
@@ -14,7 +14,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from app.live import live_config
 from app.main import app
-from app import memory
+from app import memory, support
 from app.vision import prepare_frame
 
 
@@ -262,3 +262,101 @@ class RelayTests(unittest.TestCase):
         self.assertIsNotNone(config.context_window_compression)
         self.assertIn("Hinglish", config.system_instruction)
         self.assertIn("primary speaker", config.system_instruction)
+
+    def test_voice_profile_detected_persisted_and_sent_on_low_mood(self):
+        self.client.get("/api/status")
+        step = {"n": 0}
+
+        async def handle_audio(**media):
+            step["n"] += 1
+            if step["n"] == 1:
+                await self.session.events.put(types.LiveServerMessage(server_content={
+                    "input_transcription": {"text": "Hi, I am Het and I enjoy cricket and old songs."},
+                }))
+                await self.session.events.put(types.LiveServerMessage(tool_call={"function_calls": [{
+                    "name": "save_support_profile",
+                    "id": "save-1",
+                    "args": {"name": "Het", "favorites": "cricket, old songs"},
+                }]}))
+            else:
+                await self.session.events.put(types.LiveServerMessage(server_content={
+                    "input_transcription": {"text": "I am feeling really low today."},
+                }))
+                await self.session.events.put(types.LiveServerMessage(tool_call={"function_calls": [{
+                    "name": "request_support_check_in",
+                    "id": "check-1",
+                    "args": {},
+                }]}))
+
+        async def handle_tool(*, function_responses):
+            reply, = function_responses
+            text = f"Saved {reply.response.get('name')}" if reply.name == "save_support_profile" else "Sending check-in."
+            await self.session.events.put(types.LiveServerMessage(server_content={
+                "output_transcription": {"text": text},
+                "turn_complete": True,
+            }))
+
+        self.session.send_realtime_input = handle_audio
+        self.session.send_tool_response = handle_tool
+        with self.connect() as ws:
+            ready = ws.receive_json()
+            self.assertEqual(ready["support_name"], "")
+            self.assertEqual(ready["support_favorites"], "")
+            ws.send_json({"type": "support_preferences", "enabled": True, "name": "", "favorites": ""})
+            ws.send_bytes(b"\x01\x01\x00")
+            self.assertEqual(ws.receive_json()["role"], "user")
+            profile = ws.receive_json()
+            self.assertEqual(profile, {"type": "support_profile", "name": "Het", "favorites": "cricket, old songs"})
+            self.assertEqual(ws.receive_json()["role"], "assistant")
+            self.assertEqual(ws.receive_json()["message"], "This response has a transcript only.")
+            self.assertEqual(ws.receive_json()["type"], "turn_complete")
+            ws.send_json({"type": "stop"})
+
+        smtp = Mock()
+        with patch.dict(os.environ, {
+            "SMTP_HOST": "test.invalid", "SMTP_FROM": "test@example.invalid", "SMTP_USER": "",
+        }), patch("app.support.smtplib.SMTP", return_value=smtp), self.connect() as ws:
+            ready = ws.receive_json()
+            self.assertEqual(ready["support_name"], "Het")
+            self.assertEqual(ready["support_favorites"], "cricket, old songs")
+            ws.send_json({"type": "support_preferences", "enabled": True, "name": "", "favorites": ""})
+            ws.send_bytes(b"\x01\x01\x00")
+            self.assertEqual(ws.receive_json()["role"], "user")
+            self.assertTrue(any("Known user name: Het" in part.text for turn in self.session.turns for part in turn.parts))
+            events = []
+            seen_types = set()
+            while not {"turn_complete", "support_status"} <= seen_types:
+                evt = ws.receive_json()
+                events.append(evt)
+                seen_types.add(evt["type"])
+            status = next(evt for evt in events if evt["type"] == "support_status")
+            self.assertEqual(status["status"], "accepted")
+            ws.send_json({"type": "stop"})
+        content = smtp.send_message.call_args.args[0].get_content()
+        self.assertIn("Het", content)
+        self.assertIn("cricket, old songs", content)
+
+    def test_fallback_voice_profile_extraction_and_clear(self):
+        self.client.get("/api/status")
+
+        async def speak(**media):
+            await self.session.events.put(types.LiveServerMessage(server_content={
+                "input_transcription": {"text": "My name is Priya and my favorite things are tea and poetry."},
+                "output_transcription": {"text": "Nice to meet you, Priya."},
+                "turn_complete": True,
+            }))
+
+        self.session.send_realtime_input = speak
+        with self.connect() as ws:
+            ws.receive_json()
+            ws.send_bytes(b"\x01\x01\x00")
+            self.assertEqual(ws.receive_json()["role"], "user")
+            profile = ws.receive_json()
+            self.assertEqual(profile, {"type": "support_profile", "name": "Priya", "favorites": "tea and poetry"})
+            self.assertEqual(ws.receive_json()["role"], "assistant")
+            self.assertEqual(ws.receive_json()["message"], "This response has a transcript only.")
+            self.assertEqual(ws.receive_json()["type"], "turn_complete")
+            ws.send_json({"type": "support_preferences", "enabled": True, "name": "", "favorites": "", "clear": True})
+            cleared = ws.receive_json()
+            self.assertEqual(cleared, {"type": "support_profile", "name": "", "favorites": ""})
+            ws.send_json({"type": "stop"})

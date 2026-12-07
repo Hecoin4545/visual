@@ -103,5 +103,41 @@ class SupportTests(unittest.IsolatedAsyncioTestCase):
     def test_live_model_receives_both_actions_and_support_instructions(self):
         config = live_config("hinglish", memory_enabled=True)
         self.assertEqual({f.name for f in config.tools[0].function_declarations},
-                         {"set_camera_watch", "request_support_check_in", "recall_conversation"})
+                         {"set_camera_watch", "save_support_profile", "request_support_check_in", "recall_conversation"})
         self.assertIn("one gentle, open question", config.system_instruction)
+        self.assertIn("save_support_profile", config.system_instruction)
+
+    async def test_voice_profile_detection_merging_and_non_contiguous_speech(self):
+        await self.memory.record("user", "I love cricket and listening to music.", standalone=True)
+        await self.memory.record("user", "My name is Het and I also like tea.", standalone=True)
+        saved = await support.update_profile(self.ws, self.state, {"name": "Het", "favorites": "cricket, music"})
+        self.assertEqual(saved["name"], "Het")
+        self.assertEqual(saved["favorite_things"], "cricket, music")
+        merged = await support.update_profile(self.ws, self.state, {"favorites": "music, tea"})
+        self.assertEqual(merged["favorite_things"], "cricket, music, tea")
+        loaded = await self.memory.run(support.load_profile, "browser-a")
+        self.assertEqual(loaded, ("Het", "cricket, music, tea"))
+        self.ws.send_json.assert_any_await({"type": "support_profile", "name": "Het", "favorites": "cricket, music, tea"})
+
+        smtp = Mock()
+        with patch("app.support.smtplib.SMTP", return_value=smtp):
+            queued = await support.request_check_in(self.ws, self.state, {})
+            await asyncio.gather(*support._deliveries)
+        self.assertEqual(queued["status"], "sending")
+        content = smtp.send_message.call_args.args[0].get_content()
+        self.assertIn("Het", content)
+        self.assertIn("cricket, music, tea", content)
+
+    async def test_fallback_extraction_and_hindi_transliteration(self):
+        self.assertEqual(support.extract_profile_from_text("My name is Tara and I love music."), {"name": "Tara"})
+        self.assertEqual(support.extract_profile_from_text("Mera naam Het hai aur mujhe chai pasand hai."), {"name": "Het"})
+        self.assertEqual(
+            support.extract_profile_from_text("My favorite things are cricket and old songs."),
+            {"favorites": "cricket and old songs"},
+        )
+        self.assertEqual(support.extract_profile_from_text("I am feeling low today."), {})
+
+        await self.memory.record("user", "मेरा नाम तारा है और मुझे संगीत पसंद है।", standalone=True)
+        res = await support.update_profile(self.ws, self.state, {"name": "Tara", "favorites": "music"})
+        self.assertEqual(res["name"], "Tara")
+        self.assertEqual(res["favorite_things"], "music")

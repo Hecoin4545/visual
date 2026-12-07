@@ -54,11 +54,11 @@ Open [Drishti on localhost](http://localhost:8000). The local camera preview wor
 
 ## Support check-ins
 
-Open **Support emails**, fill in your name and favorite things, and enable automatic check-in emails for this browser. If you tell Drishti you feel low, lonely or need someone's help, it can ask **hets8949@gmail.com** to contact you and continue the conversation. It can ask what happened or whether an activity you enjoy would help. You can switch emails off and keep using voice support.
+Automatic check-in emails are enabled by default in **Support emails** (and can be switched off at any time). While you talk with Drishti, it automatically detects and remembers your name and favorite things from your voice—without needing to type them manually. If you haven't shared your name yet, Drishti asks for it warmly. If you tell Drishti you feel low, lonely or need someone's help, it can ask **hets8949@gmail.com** to contact you and continue the conversation. It can ask what happened or whether an activity you enjoy would help. You can switch emails off or clear saved details while keeping voice support.
 
 To enable delivery, set `SMTP_HOST`, `SMTP_FROM`, `SMTP_USER` and `SMTP_PASSWORD` in the server's private `.env`. Use the sender address and credentials authorized by your mail provider. The defaults are STARTTLS on port 587. For implicit TLS, set `SMTP_SECURITY=ssl` and `SMTP_PORT=465`. Restart Uvicorn after editing the settings.
 
-The recipient is fixed in the backend. The email contains a check-in request and the available name and everyday favorites. If Drishti lacks a name, it asks what name the contact knows you by. You can ask to proceed unnamed. Profile fields are saved in browser storage. The service uses SQLite to suppress duplicate attempts from the same browser for 30 minutes, including after a reconnect. A definite rejection can be retried after a minute. The interface distinguishes mail-server acceptance from failure or uncertain delivery. A recipient may not read the message immediately.
+The recipient is fixed in the backend. The email contains a check-in request and the voice-detected name and everyday favorites. If Drishti lacks a name, it asks what name the contact knows you by before sending. You can ask to proceed unnamed. Detected profile details are saved in SQLite and browser storage. The service uses SQLite to suppress duplicate attempts from the same browser for 30 minutes, including after a reconnect. A definite rejection can be retried after a minute. The interface distinguishes mail-server acceptance from failure or uncertain delivery. A recipient may not read the message immediately.
 
 ## Camera watches
 

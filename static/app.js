@@ -20,23 +20,38 @@ const bars = [...document.querySelectorAll('.wave b')];
 const memoryDescription = $('memory-status').textContent;
 const sessionOnlyDescription = 'Saved memory is unavailable. Follow-ups work within this live session.';
 const supportKey = 'drishti-support-preferences';
+let supportProfile = {name: '', favorites: ''};
 try {
   const saved = JSON.parse(localStorage.getItem(supportKey) || '{}');
-  $('support-enabled').checked = saved.enabled === true;
-  $('support-name').value = saved.name || '';
-  $('support-favorites').value = saved.favorites || '';
-} catch { /* Settings still work for this page if browser storage is unavailable. */ }
+  $('support-enabled').checked = saved.enabled !== false;
+  supportProfile = {name: saved.name || '', favorites: saved.favorites || ''};
+} catch {
+  $('support-enabled').checked = true;
+}
+function renderSupportProfile() {
+  $('support-name-display').textContent = supportProfile.name || 'Not shared yet';
+  $('support-favorites-display').textContent = supportProfile.favorites || 'Not shared yet';
+  $('support-clear').hidden = !supportProfile.name && !supportProfile.favorites;
+}
 function supportPreferences() {
-  return {enabled: $('support-enabled').checked, name: $('support-name').value.trim(),
-          favorites: $('support-favorites').value.trim()};
+  return {enabled: $('support-enabled').checked, name: supportProfile.name, favorites: supportProfile.favorites};
 }
-for (const field of ['support-enabled', 'support-name', 'support-favorites']) {
-  $(field).addEventListener('change', () => {
-    const prefs = supportPreferences();
-    try { localStorage.setItem(supportKey, JSON.stringify(prefs)); } catch { /* Session only. */ }
-    control('support_preferences', prefs);
-  });
+function saveSupportPreferences(prefs = supportPreferences()) {
+  try { localStorage.setItem(supportKey, JSON.stringify(prefs)); } catch { /* Session only. */ }
 }
+renderSupportProfile();
+$('support-enabled').addEventListener('change', () => {
+  const prefs = supportPreferences();
+  saveSupportPreferences(prefs);
+  control('support_preferences', prefs);
+});
+$('support-clear').addEventListener('click', () => {
+  supportProfile = {name: '', favorites: ''};
+  renderSupportProfile();
+  const prefs = supportPreferences();
+  saveSupportPreferences(prefs);
+  control('support_preferences', {...prefs, clear: true});
+});
 $('watch-stop').onclick = () => control('stop_watch');
 
 function announce(text, audible = true) {
@@ -206,6 +221,11 @@ function receive(message) {
       announce(message.condition ? $('watch-label').textContent : 'Camera watch stopped.', false);
       break;
     case 'watch_alert': notice(message.text, false); break;
+    case 'support_profile':
+      supportProfile = {name: message.name || '', favorites: message.favorites || ''};
+      renderSupportProfile();
+      saveSupportPreferences();
+      break;
     case 'support_status':
       $('support-mail-status').textContent = message.message;
       notice(message.message); break;
@@ -239,6 +259,14 @@ async function connect(session) {
       const msg = JSON.parse(event.data);
       if (msg.type === 'ready') {
         clearTimeout(timeout); ready = true;
+        if ('support_name' in msg || 'support_favorites' in msg) {
+          supportProfile = {
+            name: msg.support_name || supportProfile.name || '',
+            favorites: msg.support_favorites || supportProfile.favorites || '',
+          };
+          renderSupportProfile();
+          saveSupportPreferences();
+        }
         if ('support_mail_configured' in msg) {
           $('support-mail-status').textContent = msg.support_mail_configured ? '' : 'An outgoing email sender has not been configured on this server.';
           control('support_preferences', supportPreferences());

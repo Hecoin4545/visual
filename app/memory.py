@@ -44,6 +44,12 @@ def initialize(db):
         CREATE TABLE IF NOT EXISTS support_alerts (
             owner TEXT PRIMARY KEY, attempted INTEGER NOT NULL, status TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS support_profiles (
+            owner TEXT PRIMARY KEY,
+            name TEXT NOT NULL DEFAULT '',
+            favorites TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
     """)
 
 

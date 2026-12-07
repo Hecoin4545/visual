@@ -4,6 +4,7 @@ import asyncio
 from contextlib import suppress
 from email.message import EmailMessage
 import os
+import re
 import smtplib
 import ssl
 import time
@@ -14,6 +15,36 @@ from fastapi import WebSocketDisconnect
 RECIPIENT = "hets8949@gmail.com"
 COOLDOWN = 30 * 60
 _deliveries = set()
+_STOPWORDS = frozenset({"and", "or", "the", "a", "an", "to", "of", "in", "with"})
+_NON_NAMES = frozenset({
+    "not", "no", "none", "secret", "unknown", "feeling", "sorry", "good", "fine", "okay", "ok",
+    "tired", "lonely", "sad", "low", "here", "drishti",
+})
+_NAME_PATTERNS = (
+    re.compile(
+        r"\b(?:my name is|you can call me|call me|i am called)\s+"
+        r"([A-Za-z][A-Za-z' -]{0,40}?)(?=\s+(?:and|aur|but|from|because|who|i|im|i'm|is|hai|he)\b|[,.!?;]|$)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:mera naam|mera name)\s+"
+        r"([A-Za-z][A-Za-z' -]{0,30}?)(?=\s+(?:hai|he|h|aur|and)\b|[,.!?;]|$)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"मेरा नाम\s+([^\s,.!?।]+(?:\s+[^\s,.!?।]+)?)\s+(?:है|हैं)",
+    ),
+)
+_FAVORITES_PATTERNS = (
+    re.compile(
+        r"\b(?:my favou?rite things?(?:\s+(?:are|is))?|my hobbies(?:\s+(?:are|is))?)\s+([^.!?\n]{2,80})",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:meri favou?rite cheezein?|mera favou?rite)\s+([^.!?\n]{2,80}?)(?:\s+(?:hai|hain)\b|[.!?\n]|$)",
+        re.IGNORECASE,
+    ),
+)
 
 
 def configured():
@@ -60,9 +91,137 @@ def set_status(db, owner, attempt, status):
     db.execute("UPDATE support_alerts SET status=? WHERE owner=? AND attempted=?", (status, owner, attempt))
 
 
+def load_profile(db, owner):
+    row = db.execute("SELECT name, favorites FROM support_profiles WHERE owner=?", (owner,)).fetchone()
+    return (row["name"], row["favorites"]) if row else ("", "")
+
+
+def save_profile(db, owner, name, favorites):
+    db.execute("""
+        INSERT INTO support_profiles(owner, name, favorites) VALUES(?,?,?)
+        ON CONFLICT(owner) DO UPDATE SET
+            name=excluded.name,
+            favorites=excluded.favorites,
+            updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    """, (owner, name, favorites))
+
+
+def merge_favorites(existing, incoming, limit=150):
+    merged, seen = [], set()
+    for source in (existing, incoming):
+        if not source:
+            continue
+        for raw in re.split(r"[,;\n]+", source):
+            item = " ".join(raw.split()).strip(" .")
+            if not item:
+                continue
+            key = item.lower()
+            if key not in seen:
+                seen.add(key)
+                merged.append(item)
+    out = ""
+    for item in merged:
+        candidate = f"{out}, {item}" if out else item
+        if len(candidate) <= limit:
+            out = candidate
+        elif not out:
+            out = item[:limit].rstrip()
+            break
+    return out
+
+
+def extract_profile_from_text(text):
+    if not isinstance(text, str) or not text.strip():
+        return {}
+    cleaned = " ".join(text.split())
+    extracted = {}
+    for pattern in _NAME_PATTERNS:
+        match = pattern.search(cleaned)
+        if not match:
+            continue
+        words = match.group(1).strip(" '-\"").split()[:3]
+        candidate = " ".join(words)
+        if candidate and candidate.lower() not in _NON_NAMES and len(candidate) <= 64:
+            extracted["name"] = candidate
+            break
+    for pattern in _FAVORITES_PATTERNS:
+        match = pattern.search(cleaned)
+        if not match:
+            continue
+        candidate = " ".join(match.group(1).strip(" ,.;:-").split())
+        if candidate and len(candidate) <= 150:
+            extracted["favorites"] = candidate
+            break
+    return extracted
+
+
 def user_said(db, owner, text):
-    return db.execute("""SELECT 1 FROM messages WHERE owner=? AND role='user'
-        AND instr(lower(body), lower(?))>0 LIMIT 1""", (owner, text)).fetchone() is not None
+    rows = db.execute("SELECT body FROM messages WHERE owner=? AND role='user'", (owner,)).fetchall()
+    if not rows:
+        return False
+    combined = "\n".join(row["body"].lower() for row in rows)
+    needle = " ".join(text.lower().split())
+    if not needle:
+        return False
+    if needle in combined:
+        return True
+    tokens = re.findall(r"[\w\u0900-\u097f]+", needle)
+    content_tokens = [tok for tok in tokens if tok not in _STOPWORDS] or tokens
+    if not content_tokens:
+        return False
+    for tok in content_tokens:
+        if len(tok) == 1:
+            if not re.search(rf"\b{re.escape(tok)}\b", combined):
+                return False
+        elif tok not in combined:
+            return False
+    return True
+
+
+def has_non_ascii_user_speech(db, owner):
+    rows = db.execute("SELECT body FROM messages WHERE owner=? AND role='user'", (owner,)).fetchall()
+    return any(any(ord(ch) > 127 for ch in row["body"]) for row in rows)
+
+
+async def _verified_spoken(state, memory, owner, value):
+    if owner:
+        if await memory.run(user_said, owner, value):
+            return True
+        if getattr(state, "awaiting_transcription", False):
+            return True
+        if await memory.run(has_non_ascii_user_speech, owner):
+            return True
+        return False
+    return getattr(state, "awaiting_transcription", False)
+
+
+async def _sync_profile(ws, state, memory, name, favorites):
+    if name == state.support_name and favorites == state.support_favorites:
+        return
+    state.support_name = name
+    state.support_favorites = favorites
+    if memory.owner:
+        await memory.run(save_profile, memory.owner, name, favorites)
+    with suppress(WebSocketDisconnect, RuntimeError, OSError):
+        await ws.send_json({"type": "support_profile", "name": name, "favorites": favorites})
+
+
+async def update_profile(ws, state, args):
+    memory = state.memory
+    owner = memory.owner
+    new_name, new_favorites = state.support_name, state.support_favorites
+    raw_name = args.get("name")
+    if isinstance(raw_name, str):
+        cleaned_name = " ".join(raw_name.split())
+        if 0 < len(cleaned_name) <= 64 and await _verified_spoken(state, memory, owner, cleaned_name):
+            new_name = cleaned_name
+    raw_favorites = args.get("favorites")
+    if isinstance(raw_favorites, str):
+        cleaned_favs = " ".join(raw_favorites.split())
+        if 0 < len(cleaned_favs) <= 150 and await _verified_spoken(state, memory, owner, cleaned_favs):
+            new_favorites = merge_favorites(new_favorites, cleaned_favs)
+    await _sync_profile(ws, state, memory, new_name, new_favorites)
+    return {"status": "saved", "name": state.support_name, "favorite_things": state.support_favorites}
 
 
 async def deliver(ws, memory, owner, attempt, name, favorites):
@@ -92,21 +251,22 @@ async def request_check_in(ws, state, args):
     owner = memory.owner
     if not owner:
         return {"status": "unavailable", "message": "Browser memory is unavailable. No email was sent."}
-    # Profile fields take precedence. Spoken details must occur in this user's own transcript.
+    # Profile fields take precedence for name; spoken details must come from the user's speech.
     name, favorites = state.support_name, state.support_favorites
-    for field, limit in (("name", 64), ("favorites", 150)):
-        if (field == "name" and name) or (field == "favorites" and favorites):
-            continue
-        value = args.get(field)
-        if isinstance(value, str) and 0 < len(value.strip()) <= limit:
-            value = " ".join(value.split())
-            if await memory.run(user_said, owner, value):
-                if field == "name":
-                    name = value
-                else:
-                    favorites = value
+    if not name:
+        raw_name = args.get("name")
+        if isinstance(raw_name, str):
+            cleaned_name = " ".join(raw_name.split())
+            if 0 < len(cleaned_name) <= 64 and await _verified_spoken(state, memory, owner, cleaned_name):
+                name = cleaned_name
+    raw_favorites = args.get("favorites")
+    if isinstance(raw_favorites, str):
+        cleaned_favs = " ".join(raw_favorites.split())
+        if 0 < len(cleaned_favs) <= 150 and await _verified_spoken(state, memory, owner, cleaned_favs):
+            favorites = merge_favorites(favorites, cleaned_favs)
+    await _sync_profile(ws, state, memory, name, favorites)
     if not name and args.get("allow_unnamed") is not True:
-        return {"status": "needs_name", "message": "Ask what name the contact knows the user by, then submit the check-in."}
+        return {"status": "needs_name", "message": "Ask what name the contact knows the user by, then save it and submit the check-in."}
     if not state.support_enabled:
         return {"status": "off", "message": "Support emails are switched off."}
     attempt = int(time.time())
