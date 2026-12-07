@@ -6,6 +6,43 @@ import { Camera, MediaUplink, Voice } from "../static/media.js";
 
 const workletSource = await readFile(new URL("../static/pcm-worklet.js", import.meta.url), "utf8");
 
+test("two questions end on pauses with the microphone streaming throughout", () => {
+  const packets = [];
+  const socket = { readyState: WebSocket.OPEN, bufferedAmount: 0, send: p => packets.push(p) };
+  const uplink = new MediaUplink(socket, false, () => assert.fail("Unexpected gap"));
+  const pcm = new ArrayBuffer(1280); // 40 ms chunks from the worklet
+  function feed(rms, chunks) {
+    for (let i = 0; i < chunks; i++) uplink.sendAudio(pcm, rms);
+  }
+  const ends = () => packets.filter(p => typeof p === "string").map(p => JSON.parse(p).type);
+  feed(0.0007, 60);
+  feed(0.04, 1); // a click, not a question
+  feed(0.0007, 25);
+  assert.deepEqual(ends(), []);
+  feed(0.035, 15);
+  feed(0.0007, 10); // a 400 ms pause within the question
+  feed(0.014, 12);
+  feed(0.0007, 18);
+  assert.deepEqual(ends(), []);
+  feed(0.0007, 1);
+  assert.deepEqual(ends(), ["audio_end"]);
+  feed(0.0007, 80);
+  feed(0.004, 8); // a soft follow-up, on the same uplink
+  feed(0.0007, 25);
+  assert.deepEqual(ends(), ["audio_end", "audio_end"]);
+  assert.ok(packets.at(-1) instanceof Uint8Array);
+});
+
+test("a return to steady room noise ends the utterance", () => {
+  const sent = [];
+  const uplink = new MediaUplink({readyState: WebSocket.OPEN, bufferedAmount: 0, send: p => sent.push(p)}, false, () => {});
+  const pcm = new ArrayBuffer(1280);
+  for (const [rms, chunks] of [[0.012, 70], [0.08, 30], [0.012, 60]]) {
+    for (let i = 0; i < chunks; i++) uplink.sendAudio(pcm, rms);
+  }
+  assert.equal(sent.filter(p => p === '{"type":"audio_end"}').length, 1);
+});
+
 test("a stalled upload stays bounded and recovers on the same socket", () => {
   const sent = [], gaps = [];
   const socket = { readyState: WebSocket.OPEN, bufferedAmount: 800000, send: packet => sent.push(packet) };
@@ -83,10 +120,11 @@ for (const sampleRate of [16000, 44100, 48000]) {
       assert.ok(processor.process([[block]]));
     }
     assert.equal(chunks.length, 25);
-    for (const { pcm, level } of chunks) {
+    for (const { pcm, rms, level } of chunks) {
       assert.equal(pcm.byteLength, 1280);
       assert.ok(new Int16Array(pcm).every((sample) => sample === 3277));
       assert.ok(Math.abs(level - 0.5) < 0.001);
+      assert.ok(Math.abs(rms - 0.1) < 0.001);
     }
   });
 }

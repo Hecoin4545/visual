@@ -54,8 +54,8 @@ const camera = new Camera($('camera'), { onEnded() {
   control('camera_off'); render(); notice('Camera disconnected. Connect it again or choose Start camera.');
 }});
 const voice = new Voice({
-  onAudio(pcm) {
-    if (micOn && performance.now() >= cueUntil) uplink?.sendAudio(pcm);
+  onAudio(pcm, rms) {
+    if (micOn && performance.now() >= cueUntil) uplink?.sendAudio(pcm, rms);
   },
   onLevel(level) {
     if (!micOn) return;
@@ -68,7 +68,7 @@ const voice = new Voice({
       bars[i].style.transform = 'scaleY(' + (.32 + Math.min(1.2,level*3.5)*(.5 + .5*Math.abs(Math.sin(now*.008+i*.6)))) + ')';
     }
   },
-  onEnded() { micOn = false; micPaused = true; control('audio_end'); render(); notice('Microphone disconnected. Tap the microphone to try again.'); },
+  onEnded() { micOn = false; micPaused = true; uplink?.endAudio(); render(); notice('Microphone disconnected. Tap the microphone to try again.'); },
   onPlayback(playing) {
     speaking = playing;
     if (playing) { silenceCue(); thinking = false; }
@@ -100,7 +100,7 @@ function render() {
   } else if (thinking) {
     state = 'Thinking'; title = 'Thinking'; hint = 'Drishti is preparing an answer.';
   } else if (micOn) {
-    state = 'Listening'; title = 'Listening'; hint = 'Ask a question or a follow-up.';
+    state = 'Listening'; title = 'Listening'; hint = 'Ask your question, then pause for an answer.';
   } else if (ready) {
     state = 'Ready'; title = 'Microphone paused'; hint = 'Tap the microphone to speak.';
   }
@@ -304,7 +304,7 @@ async function startListening(cameraReady = true) {
 $('mic').onclick = async () => {
   if (micBusy) return;
   if (micOn) {
-    micPaused = true; micOn = false; voice.stopMic(); control('audio_end'); render(); announce('Microphone paused.');
+    micPaused = true; micOn = false; voice.stopMic(); uplink?.endAudio(); render(); announce('Microphone paused.');
   } else {
     micPaused = false; await startListening();
   }

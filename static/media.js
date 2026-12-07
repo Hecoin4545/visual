@@ -1,3 +1,5 @@
+import { SpeechEndpoint } from "./speech-endpoint.js";
+
 const WORKLET = new URL("./pcm-worklet.js", import.meta.url);
 const stopTracks = (stream) => stream?.getTracks().forEach((track) => track.stop());
 const cancelled = () => new DOMException("Device request cancelled.", "AbortError");
@@ -15,6 +17,7 @@ export class MediaUplink {
     this.framePending = false;
     this.compactUntil = 0;
     this.audioGap = false;
+    this.endpoint = new SpeechEndpoint();
   }
 
   canSendFrame() {
@@ -48,13 +51,20 @@ export class MediaUplink {
     return true;
   }
 
-  sendAudio(bytes) {
+  endAudio() {
+    this.endpoint.resetTurn();
+    if (this.socket.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify({type: 'audio_end'}));
+    }
+  }
+
+  sendAudio(bytes, rms) {
     if (this.socket.readyState !== WebSocket.OPEN) return;
     const queued = this.socket.bufferedAmount;
     if (queued + bytes.byteLength + 1 > AUDIO_QUEUE_LIMIT) {
       if (!this.audioGap) {
         this.audioGap = true;
-        this.socket.send(JSON.stringify({type: 'audio_end'}));
+        this.endAudio();
         this.onAudioGap(true);
       }
       return;
@@ -64,6 +74,9 @@ export class MediaUplink {
       this.resumeAfterGap();
     }
     this.sendPacket(1, bytes);
+    if (Number.isFinite(rms) && this.endpoint.update(rms, bytes.byteLength / 2)) {
+      this.endAudio();
+    }
   }
 }
 
@@ -280,7 +293,7 @@ export class Voice {
       this.input = context.createMediaStreamSource(stream);
       capture.port.onmessage = ({ data }) => {
         if (generation !== this.micGeneration) return;
-        this.onAudio?.(data.pcm);
+        this.onAudio?.(data.pcm, data.rms);
         this.onLevel?.(data.level);
       };
       const lost = () => {

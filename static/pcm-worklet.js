@@ -27,8 +27,8 @@ class DrishtiMicrophone extends AudioWorkletProcessor {
           this.sum = this.weight = 0;
           if (this.index === this.pcm.length) {
             const pcm = this.pcm.buffer;
-            const level = Math.min(1, Math.sqrt(this.energy / this.index) * 5);
-            this.port.postMessage({ pcm, level }, [pcm]);
+            const rms = Math.sqrt(this.energy / this.index);
+            this.port.postMessage({ pcm, rms, level: Math.min(1, rms * 5) }, [pcm]);
             this.pcm = new Int16Array(640);
             this.energy = this.index = 0;
           }
