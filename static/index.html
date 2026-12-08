@@ -70,11 +70,12 @@
         <button class="prompt" data-prompt="find"><span class="tile apricot"><i data-icon="search"></i></span><span><strong>Find an object</strong><small>“Where is my water bottle?”</small></span><i data-icon="play"></i></button>
       </div>
     </section>
-    <details class="support-options"><summary>Support emails</summary>
+    <details class="support-options" open><summary>Support emails</summary>
       <p>Drishti can ask hets8949@gmail.com to contact you when you say you feel low or need someone’s help. Drishti automatically detects your name and favorite things from your voice while you talk, and asks for your name if you haven’t shared it yet.</p>
       <label><input type="checkbox" id="support-enabled"> Enable automatic check-in emails</label>
       <label><input type="checkbox" id="support-location"> Include my current location in each check-in email</label>
-      <p>Your browser may ask for location access when a check-in starts. If location is unavailable, Drishti sends the email with your shared details.</p>
+      <p>Say “help” or “I need help” to request a check-in. To include a map link, turn on location sharing here and allow browser access.</p>
+      <p id="location-status" role="status"></p>
       <div class="support-profile" aria-live="polite">
         <p><strong>Detected name:</strong> <span id="support-name-display">Not shared yet</span></p>
         <p><strong>Detected favorite things:</strong> <span id="support-favorites-display">Not shared yet</span></p>

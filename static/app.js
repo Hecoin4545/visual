@@ -1,5 +1,6 @@
 import { Camera, Voice, MediaUplink } from './media.js';
 import { icon, setupVisuals } from './visuals.js';
+import { checkInPosition } from './location.js';
 
 setupVisuals();
 const $ = id => document.getElementById(id);
@@ -46,24 +47,31 @@ function updateSupportSettings() {
   const prefs = supportPreferences();
   saveSupportPreferences(prefs);
   control('support_preferences', prefs);
+  $('location-status').textContent = '';
+  if (prefs.enabled && prefs.share_location) readSupportLocation();
 }
 $('support-location').disabled = !$('support-enabled').checked;
 $('support-enabled').addEventListener('change', updateSupportSettings);
 $('support-location').addEventListener('change', updateSupportSettings);
 
-function shareCheckInLocation(requestId) {
-  const socket = ws;
-  const enabled = () => $('support-enabled').checked && $('support-location').checked;
-  function reply(coords) {
-    if (ws !== socket) return;
-    const location = coords && enabled() ? {latitude: coords.latitude, longitude: coords.longitude} : null;
-    control('support_location', {request_id: requestId, location});
-  }
-  if (!enabled() || !navigator.geolocation) return reply(null);
+const locationEnabled = () => $('support-enabled').checked && $('support-location').checked;
+async function readSupportLocation() {
+  $('location-status').textContent = 'Checking device location…';
   try {
-    navigator.geolocation.getCurrentPosition(position => reply(position.coords), () => reply(null),
-      {enableHighAccuracy: true, maximumAge: 0, timeout: 10000});
-  } catch { reply(null); }
+    const {coords} = await checkInPosition(navigator.geolocation, window.isSecureContext);
+    if (locationEnabled()) {
+      $('location-status').textContent = 'Device location is available for check-ins.';
+      return {latitude: coords.latitude, longitude: coords.longitude};
+    }
+  } catch (error) {
+    if (locationEnabled()) $('location-status').textContent = error.message;
+  }
+  return null;
+}
+async function shareCheckInLocation(requestId) {
+  const socket = ws;
+  const location = locationEnabled() ? await readSupportLocation() : null;
+  if (ws === socket) control('support_location', {request_id: requestId, location: locationEnabled() ? location : null});
 }
 $('support-clear').addEventListener('click', () => {
   supportProfile = {name: '', favorites: ''};

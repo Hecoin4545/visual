@@ -59,7 +59,9 @@ are enabled, call request_support_check_in automatically. Use only the user's ow
 and everyday favorites, preferably from their saved profile, current words or a recalled user
 message. Omit unknown details. Never infer distress from camera images, vocal tone, quoted
 material, past memory, hypothetical examples or somebody else's feelings. Routine questions to
-the assistant do not trigger email. Respect any request not to contact anyone.
+the assistant do not trigger email. A direct plea like "help", "please help me", or "madad karo"
+requests a check-in. For such a plea pass allow_unnamed=true so a missing name does not delay
+the email. Respect any request not to contact anyone.
 An email is a request for a check-in, never a guarantee of help. Describe its status honestly.
 Continue talking while it sends. Ask one gentle, open question at a time, listen, and offer a
 small activity they enjoy if welcome. If the tool returns needs_name, warmly ask what name the
@@ -328,6 +330,7 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
     fallback = None
     try:
         heard_audio, interrupted, transcript, user_utterance = False, False, "", ""
+        help_transcript = ""
         while True:
             received = False
             async for event in session.receive():
@@ -376,6 +379,7 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                     await asyncio.gather(fallback, return_exceptions=True)
                     fallback = None
                 if content.interrupted:
+                    help_transcript = ""
                     user_utterance = await _capture_user_profile_hints(ws, state, user_utterance)
                     await state.memory.finish_turn(interrupted=True)
                     interrupted = True
@@ -389,6 +393,7 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                         if role == "user":
                             state.awaiting_transcription = False
                             user_utterance = (user_utterance + transcription.text)[:2501]
+                            help_transcript = (help_transcript + transcription.text)[:2501]
                         else:
                             user_utterance = await _capture_user_profile_hints(ws, state, user_utterance)
                             interrupted = False
@@ -404,6 +409,11 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                             await ws.send_bytes(blob.data)
                 if content.turn_complete:
                     user_utterance = await _capture_user_profile_hints(ws, state, user_utterance)
+                    if state.support_enabled and support.direct_help_request(help_transcript):
+                        result = await support.request_check_in(ws, state, {"allow_unnamed": True})
+                        if result["status"] == "unavailable":
+                            await ws.send_json({"type": "support_status", **result})
+                    help_transcript = ""
                     state.awaiting_transcription = False
                     await state.memory.finish_turn()
                     if transcript and not heard_audio and not interrupted:

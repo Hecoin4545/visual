@@ -263,6 +263,29 @@ class RelayTests(unittest.TestCase):
         self.assertIn("Hinglish", config.system_instruction)
         self.assertIn("primary speaker", config.system_instruction)
 
+    def test_spoken_help_without_tool_call_or_saved_name(self):
+        self.client.get("/api/status")
+
+        async def hear_help(**media):
+            for content in ({"input_transcription": {"text": "Please "}},
+                            {"input_transcription": {"text": "help me!"}, "turn_complete": True}):
+                await self.session.events.put(types.LiveServerMessage(server_content=content))
+
+        self.session.send_realtime_input = hear_help
+        with patch("app.support.configured", return_value=True), patch("app.support.send_email") as send, self.connect() as ws:
+            ws.receive_json()
+            ws.send_json({"type": "support_preferences", "enabled": True, "share_location": True})
+            ws.send_bytes(b"\x01\x01\x00")
+            pending = {"turn_complete", "support_status"}
+            while pending:
+                event = ws.receive_json()
+                if event["type"] == "request_support_location":
+                    ws.send_json({"type": "support_location", "request_id": event["request_id"],
+                                  "location": {"latitude": 19.07, "longitude": 72.88}})
+                pending.discard(event["type"])
+            send.assert_called_once_with("", "", "19.070000,72.880000")
+            ws.send_json({"type": "stop"})
+
     def test_voice_profile_detected_persisted_and_sent_on_low_mood(self):
         self.client.get("/api/status")
         step = {"n": 0}

@@ -52,6 +52,16 @@ def configured():
     return bool(os.getenv("SMTP_HOST") and os.getenv("SMTP_FROM"))
 
 
+def direct_help_request(text):
+    phrase = " ".join(text.casefold().strip(" .,!?:;।…").split())
+    return phrase in {
+        "help", "help me", "please help", "please help me", "i need help",
+        "i need help now", "send help", "help please", "help me please",
+        "madad", "madad karo", "meri madad karo", "mujhe madad chahiye",
+        "मदद", "मदद करो", "मेरी मदद करो", "मुझे मदद चाहिए", "बचाओ",
+    }
+
+
 def coordinates(location):
     if not isinstance(location, dict):
         return None
@@ -254,7 +264,7 @@ async def check_in_location(ws, state, attempt):
     state.location_attempt, state.location_reply = attempt, reply
     try:
         await ws.send_json({"type": "request_support_location", "request_id": attempt})
-        return await asyncio.wait_for(reply, timeout=15)
+        return await asyncio.wait_for(reply, timeout=30)
     except (TimeoutError, WebSocketDisconnect, RuntimeError, OSError):
         return None
     finally:
@@ -268,9 +278,13 @@ async def deliver(ws, state, owner, attempt, name, favorites):
         await memory.run(set_status, owner, attempt, "failed")
         return
     try:
-        await asyncio.to_thread(send_email, name, favorites, location if state.share_location else None)
+        included = location if state.share_location else None
+        await asyncio.to_thread(send_email, name, favorites, included)
         status = "accepted"
         message = f"The email service accepted your check-in request for {RECIPIENT}."
+        message += (" The email includes your location." if included else
+                    " Device location was unavailable." if state.share_location else
+                    " Location sharing was off.")
     except (smtplib.SMTPAuthenticationError, smtplib.SMTPRecipientsRefused,
             smtplib.SMTPSenderRefused, smtplib.SMTPDataError, ConnectionRefusedError,
             ValueError, KeyError, ssl.SSLCertVerificationError):
