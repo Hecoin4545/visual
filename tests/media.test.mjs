@@ -105,6 +105,16 @@ test("noise suppressor attenuates background noise while preserving speech harmo
   assert.ok(lastSpeech.level > 0.4);
 });
 
+test("loud non-speech noise after a question allows the turn to end", () => {
+  const sent = [];
+  const uplink = new MediaUplink({readyState: WebSocket.OPEN, bufferedAmount: 0, send: p => sent.push(p)}, false, () => {});
+  const pcm = new ArrayBuffer(1280);
+  for (let i = 0; i < 40; i++) uplink.sendAudio(pcm, 0.006, false);
+  for (let i = 0; i < 10; i++) uplink.sendAudio(pcm, 0.09, true);
+  for (let i = 0; i < 50; i++) uplink.sendAudio(pcm, 0.07, false);
+  assert.equal(sent.filter(p => p === '{"type":"audio_end"}').length, 1);
+});
+
 test("a return to steady room noise ends the utterance", () => {
   const sent = [];
   const uplink = new MediaUplink({readyState: WebSocket.OPEN, bufferedAmount: 0, send: p => sent.push(p)}, false, () => {});

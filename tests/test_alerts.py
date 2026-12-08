@@ -10,10 +10,25 @@ from unittest.mock import AsyncMock, Mock, patch
 from app import support
 from app.live import live_config
 from app.memory import ConversationMemory, initialize
-from app.watch import CameraWatch, Observation
+from app.watch import CameraWatch, Observation, TargetBearing
 
 
 class WatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_destination_bearing_updates(self):
+        ws, session = AsyncMock(), AsyncMock()
+        watch = CameraWatch(ws)
+        await watch.configure("demo desk", 2, tracking=True)
+        bearings = ["left", "left", "straight ahead", "right", "out of view", "right"]
+        results = [TargetBearing(bearing=b, announcement=b) for b in bearings]
+        with patch("app.watch.inspect_frame", new=AsyncMock(side_effect=results)) as inspect:
+            for _ in bearings:
+                await watch.check(b"frame", "en", session)
+            inspect.assert_awaited_with(b"frame", "demo desk", "en", tracking=True)
+        alerts = [call.args[0]["text"] for call in ws.send_json.await_args_list
+                  if call.args[0]["type"] == "watch_alert"]
+        self.assertEqual(alerts, ["left", "straight ahead", "right", "out of view", "right"])
+        self.assertEqual(session.send_client_content.await_count, len(alerts))
+
     async def test_present_then_absent_then_new_arrival_speaks_without_another_question(self):
         ws, session = AsyncMock(), AsyncMock()
         watch = CameraWatch(ws)

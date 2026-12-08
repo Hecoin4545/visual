@@ -41,6 +41,11 @@ Focus only on the primary speaker's voice. Ignore background noise, distant voic
 When a user asks to be told later if something becomes visible, including someone coming to the
 house, call set_camera_watch with the visible condition. Confirm only after the tool succeeds.
 Ask them to point the camera at the relevant area. To cancel, call it with an empty condition.
+When the user wants to go to a visible destination or asks for ongoing directions, call
+set_camera_watch with the destination name, track_destination true and interval_seconds 2.
+If "there" is ambiguous, ask which landmark to follow. Describe its camera-relative bearing
+as it changes. Explain that bearing updates locate the landmark and the user should use their
+usual mobility aid or a sighted guide for walking. Stop the watch when asked.
 For an ordinary one-off visual question answer directly.
 Listen for the user's own name and everyday favorite things, hobbies, or comforting activities
 whenever they mention them during any conversation (in English, Hindi, or Hinglish) and call
@@ -93,6 +98,7 @@ SESSION_TOOLS = types.Tool(function_declarations=[
         description="Start or replace a requested visual watch. An empty condition stops it.",
         parameters=types.Schema(type="OBJECT", properties={"condition": types.Schema(
             type="STRING", description="One observable condition, such as a person visible at the doorway."),
+            "track_destination": types.Schema(type="BOOLEAN", description="Track changes in a destination landmark's camera-relative bearing."),
             "interval_seconds": types.Schema(type="INTEGER", description="Requested check interval in seconds; default 5.")},
             required=["condition"])),
     types.FunctionDeclaration(name="save_support_profile", behavior="BLOCKING",
@@ -335,7 +341,8 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                             elif condition.strip() and (not state.last_frame or time.monotonic() - state.captured_at > 4):
                                 result = {"error": "Start the camera before setting a watch."}
                             else:
-                                await state.watch.configure(condition.strip(), int(interval))
+                                await state.watch.configure(condition.strip(), int(interval),
+                                                            tracking=args.get("track_destination") is True)
                                 if state.watch.condition:
                                     state.watch.offer(state.last_frame, state.language, session)
                                 result = {"watching": state.watch.condition, "interval_seconds": state.watch.interval}

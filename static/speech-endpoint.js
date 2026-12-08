@@ -61,7 +61,7 @@ export class SpeechEndpoint {
       this.floor * 1.4,
       Math.min(this.peak * 0.65, this.peak * 0.12 + this.floor * 1.2),
     );
-    if (rms > quiet && (speechBand || this.quietMs < 120)) {
+    if (rms > quiet && speechBand) {
       this.quietMs = 0;
       this.peak = Math.max(rms, this.peak * Math.exp(-ms / 1000));
       this.mainLevel = Math.max(this.mainLevel * 0.995, rms);
