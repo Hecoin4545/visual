@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import suppress
 from email.message import EmailMessage
+from html import escape
 import os
 import re
 import smtplib
@@ -51,15 +52,37 @@ def configured():
     return bool(os.getenv("SMTP_HOST") and os.getenv("SMTP_FROM"))
 
 
-def send_email(name, favorites):
+def coordinates(location):
+    if not isinstance(location, dict):
+        return None
+    lat, lon = location.get("latitude"), location.get("longitude")
+    if (type(lat) in (int, float) and -90 <= lat <= 90
+            and type(lon) in (int, float) and -180 <= lon <= 180):
+        return f"{lat:.6f},{lon:.6f}"
+    return None
+
+
+def send_email(name, favorites, location=None):
     msg = EmailMessage()
     msg["To"] = RECIPIENT
     msg["From"] = os.environ["SMTP_FROM"]
-    msg["Subject"] = "Drishti AI: please get in touch"
-    person = name or "A Drishti user who hasn't shared their name"
-    details = f"They enjoy {favorites}. " if favorites else ""
-    msg.set_content(f"Hello,\n\n{person} could use a personal check-in. "
-                    f"Please contact them when you can. {details}\n\nDrishti AI")
+    msg["Subject"] = "A personal check-in from Drishti"
+    person = name or "Your loved one"
+    introduction = f"{person} could use a check-in. Please contact them when you can."
+    favorites = favorites or "None shared"
+    map_url = f"https://www.google.com/maps/search/?api=1&query={location}" if location else ""
+    place = f"{location}\nOpen in Google Maps: {map_url}" if location else "Unavailable"
+    msg.set_content(f"Hello,\n\n{introduction}\n\nName: {name or 'Not shared'}\n"
+                    f"Favorite things: {favorites}\nLocation at check-in: {place}\n\nDrishti")
+    map_html = (f'{escape(location)}<br><a href="{escape(map_url)}">Open in Google Maps</a>'
+                if location else "Unavailable")
+    msg.add_alternative(f"""<html lang="en"><body style="font:16px/1.6 Arial,sans-serif;color:#19392d">
+<h1 style="font-size:22px">A personal check-in</h1>
+<p>Hello,</p><p>{escape(introduction)}</p>
+<dl><dt><strong>Name</strong></dt><dd>{escape(name or "Not shared")}</dd>
+<dt><strong>Favorite things</strong></dt><dd>{escape(favorites)}</dd>
+<dt><strong>Location at check-in</strong></dt><dd>{map_html}</dd></dl>
+<p>Drishti</p></body></html>""", subtype="html")
     mode = os.getenv("SMTP_SECURITY") or "starttls"
     if mode not in ("ssl", "starttls"):
         raise ValueError("Choose ssl or starttls for SMTP_SECURITY.")
@@ -224,9 +247,28 @@ async def update_profile(ws, state, args):
     return {"status": "saved", "name": state.support_name, "favorite_things": state.support_favorites}
 
 
-async def deliver(ws, memory, owner, attempt, name, favorites):
+async def check_in_location(ws, state, attempt):
+    if not state.share_location or not state.support_enabled:
+        return None
+    reply = asyncio.get_running_loop().create_future()
+    state.location_attempt, state.location_reply = attempt, reply
     try:
-        await asyncio.to_thread(send_email, name, favorites)
+        await ws.send_json({"type": "request_support_location", "request_id": attempt})
+        return await asyncio.wait_for(reply, timeout=15)
+    except (TimeoutError, WebSocketDisconnect, RuntimeError, OSError):
+        return None
+    finally:
+        state.location_attempt = state.location_reply = None
+
+
+async def deliver(ws, state, owner, attempt, name, favorites):
+    memory = state.memory
+    location = await check_in_location(ws, state, attempt)
+    if not state.support_enabled:
+        await memory.run(set_status, owner, attempt, "failed")
+        return
+    try:
+        await asyncio.to_thread(send_email, name, favorites, location if state.share_location else None)
         status = "accepted"
         message = f"The email service accepted your check-in request for {RECIPIENT}."
     except (smtplib.SMTPAuthenticationError, smtplib.SMTPRecipientsRefused,
@@ -275,7 +317,7 @@ async def request_check_in(ws, state, args):
         return {"status": "unavailable", "message": "Could not register the check-in request."}
     if not claimed:
         return {"status": "recent_attempt", "message": "A recent check-in attempt already exists. No additional email was sent."}
-    task = asyncio.create_task(deliver(ws, memory, owner, attempt, name, favorites))
+    task = asyncio.create_task(deliver(ws, state, owner, attempt, name, favorites))
     _deliveries.add(task)
     task.add_done_callback(_deliveries.discard)
     return {"status": "sending", "name": name, "favorite_things": favorites,

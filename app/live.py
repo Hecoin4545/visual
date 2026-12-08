@@ -163,6 +163,9 @@ class SessionState:
     support_enabled: bool = False
     support_name: str = ""
     support_favorites: str = ""
+    share_location: bool = False
+    location_attempt: int | None = None
+    location_reply: asyncio.Future | None = None
     awaiting_transcription: bool = False
     resume_handle: str | None = None
     last_frame: bytes | None = None
@@ -235,10 +238,18 @@ async def upload(ws: WebSocket, session, state: SessionState, frame_ack: bool) -
             await invalidate_camera(session, state)
         elif kind == "stop_watch":
             await state.watch.configure("")
+        elif kind == "support_location":
+            if (control.get("request_id") == state.location_attempt and state.location_reply
+                    and not state.location_reply.done()):
+                state.location_reply.set_result(support.coordinates(control.get("location"))
+                                                if state.share_location and state.support_enabled else None)
         elif kind == "support_preferences":
             if not isinstance(control.get("enabled"), bool):
                 raise InvalidInput("Invalid support email preference.")
             state.support_enabled = control["enabled"]
+            state.share_location = control.get("share_location") is True
+            if not (state.support_enabled and state.share_location) and state.location_reply and not state.location_reply.done():
+                state.location_reply.set_result(None)
             if control.get("clear") is True:
                 state.support_name = ""
                 state.support_favorites = ""

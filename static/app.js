@@ -24,6 +24,7 @@ let supportProfile = {name: '', favorites: ''};
 try {
   const saved = JSON.parse(localStorage.getItem(supportKey) || '{}');
   $('support-enabled').checked = saved.enabled !== false;
+  $('support-location').checked = saved.share_location === true;
   supportProfile = {name: saved.name || '', favorites: saved.favorites || ''};
 } catch {
   $('support-enabled').checked = true;
@@ -34,17 +35,36 @@ function renderSupportProfile() {
   $('support-clear').hidden = !supportProfile.name && !supportProfile.favorites;
 }
 function supportPreferences() {
-  return {enabled: $('support-enabled').checked, name: supportProfile.name, favorites: supportProfile.favorites};
+  return {enabled: $('support-enabled').checked, share_location: $('support-location').checked, ...supportProfile};
 }
 function saveSupportPreferences(prefs = supportPreferences()) {
   try { localStorage.setItem(supportKey, JSON.stringify(prefs)); } catch { /* Session only. */ }
 }
 renderSupportProfile();
-$('support-enabled').addEventListener('change', () => {
+function updateSupportSettings() {
+  $('support-location').disabled = !$('support-enabled').checked;
   const prefs = supportPreferences();
   saveSupportPreferences(prefs);
   control('support_preferences', prefs);
-});
+}
+$('support-location').disabled = !$('support-enabled').checked;
+$('support-enabled').addEventListener('change', updateSupportSettings);
+$('support-location').addEventListener('change', updateSupportSettings);
+
+function shareCheckInLocation(requestId) {
+  const socket = ws;
+  const enabled = () => $('support-enabled').checked && $('support-location').checked;
+  function reply(coords) {
+    if (ws !== socket) return;
+    const location = coords && enabled() ? {latitude: coords.latitude, longitude: coords.longitude} : null;
+    control('support_location', {request_id: requestId, location});
+  }
+  if (!enabled() || !navigator.geolocation) return reply(null);
+  try {
+    navigator.geolocation.getCurrentPosition(position => reply(position.coords), () => reply(null),
+      {enableHighAccuracy: true, maximumAge: 0, timeout: 10000});
+  } catch { reply(null); }
+}
 $('support-clear').addEventListener('click', () => {
   supportProfile = {name: '', favorites: ''};
   renderSupportProfile();
@@ -221,6 +241,7 @@ function receive(message) {
       announce(message.condition ? $('watch-label').textContent : 'Camera watch stopped.', false);
       break;
     case 'watch_alert': notice(message.text, false); break;
+    case 'request_support_location': shareCheckInLocation(message.request_id); break;
     case 'support_profile':
       supportProfile = {name: message.name || '', favorites: message.favorites || ''};
       renderSupportProfile();

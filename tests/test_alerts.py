@@ -79,7 +79,7 @@ class SupportTests(unittest.IsolatedAsyncioTestCase):
         self.ws = AsyncMock()
         self.memory = ConversationMemory("browser-a", self.ws)
         await self.memory.run(initialize)
-        self.state = SimpleNamespace(memory=self.memory, support_enabled=True, support_name="", support_favorites="")
+        self.state = SimpleNamespace(memory=self.memory, support_enabled=True, share_location=False, support_name="", support_favorites="")
 
     async def test_email_content_delivery_and_duplicate_suppression(self):
         await self.memory.record("user", "I am Tara and I enjoy music.", standalone=True)
@@ -93,9 +93,9 @@ class SupportTests(unittest.IsolatedAsyncioTestCase):
         smtp.send_message.assert_called_once()
         msg = smtp.send_message.call_args.args[0]
         self.assertEqual(msg["To"], "hets8949@gmail.com")
-        self.assertIn("Tara", msg.get_content())
-        self.assertIn("music", msg.get_content())
-        self.assertIn("Please contact", msg.get_content())
+        self.assertIn("Tara", msg.get_body(preferencelist=("plain",)).get_content())
+        self.assertIn("music", msg.get_body(preferencelist=("plain",)).get_content())
+        self.assertIn("Please contact", msg.get_body(preferencelist=("plain",)).get_content())
         self.assertEqual(self.ws.send_json.await_args.args[0]["status"], "accepted")
 
     async def test_disabled_unconfigured_and_rejected_mail_are_truthful(self):
@@ -112,7 +112,7 @@ class SupportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(unknown["status"], "needs_name")
             await support.request_check_in(self.ws, self.state, {"allow_unnamed": True})
             await asyncio.gather(*support._deliveries)
-            send.assert_called_once_with("", "")
+            send.assert_called_once_with("", "", None)
             self.assertEqual(self.ws.send_json.await_args.args[0]["status"], "failed")
 
     def test_live_model_receives_both_actions_and_support_instructions(self):
@@ -139,7 +139,7 @@ class SupportTests(unittest.IsolatedAsyncioTestCase):
             queued = await support.request_check_in(self.ws, self.state, {})
             await asyncio.gather(*support._deliveries)
         self.assertEqual(queued["status"], "sending")
-        content = smtp.send_message.call_args.args[0].get_content()
+        content = smtp.send_message.call_args.args[0].get_body(preferencelist=("plain",)).get_content()
         self.assertIn("Het", content)
         self.assertIn("cricket, music, tea", content)
 

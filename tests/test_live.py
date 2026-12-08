@@ -319,7 +319,7 @@ class RelayTests(unittest.TestCase):
             ready = ws.receive_json()
             self.assertEqual(ready["support_name"], "Het")
             self.assertEqual(ready["support_favorites"], "cricket, old songs")
-            ws.send_json({"type": "support_preferences", "enabled": True, "name": "", "favorites": ""})
+            ws.send_json({"type": "support_preferences", "enabled": True, "share_location": True, "name": "", "favorites": ""})
             ws.send_bytes(b"\x01\x01\x00")
             self.assertEqual(ws.receive_json()["role"], "user")
             self.assertTrue(any("Known user name: Het" in part.text for turn in self.session.turns for part in turn.parts))
@@ -327,14 +327,20 @@ class RelayTests(unittest.TestCase):
             seen_types = set()
             while not {"turn_complete", "support_status"} <= seen_types:
                 evt = ws.receive_json()
+                if evt["type"] == "request_support_location":
+                    ws.send_json({"type": "support_location", "request_id": evt["request_id"],
+                                  "location": {"latitude": 23.02, "longitude": 72.57}})
                 events.append(evt)
                 seen_types.add(evt["type"])
             status = next(evt for evt in events if evt["type"] == "support_status")
             self.assertEqual(status["status"], "accepted")
             ws.send_json({"type": "stop"})
-        content = smtp.send_message.call_args.args[0].get_content()
+        content = smtp.send_message.call_args.args[0].get_body(preferencelist=("plain",)).get_content()
         self.assertIn("Het", content)
         self.assertIn("cricket, old songs", content)
+        self.assertIn("23.020000,72.570000", content)
+        html = smtp.send_message.call_args.args[0].get_body(preferencelist=("html",)).get_content()
+        self.assertIn("https://www.google.com/maps/search/?api=1&amp;query=23.020000,72.570000", html)
 
     def test_fallback_voice_profile_extraction_and_clear(self):
         self.client.get("/api/status")
