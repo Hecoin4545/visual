@@ -72,7 +72,7 @@ class SupportTests(unittest.IsolatedAsyncioTestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         env = patch.dict(os.environ, {"DRISHTI_MEMORY_DB": str(Path(folder.name)/"db"),
-            "SMTP_HOST": "test.invalid", "SMTP_FROM": "test@example.invalid", "SMTP_USER": "",
+            "SUPPORT_RECIPIENTS": "a@example.org, b@example.org,a@example.org", "SMTP_HOST": "test.invalid", "SMTP_FROM": "test@example.invalid", "SMTP_USER": "",
             "SMTP_SECURITY": "starttls", "SMTP_PORT": "587"})
         env.start()
         self.addCleanup(env.stop)
@@ -92,11 +92,22 @@ class SupportTests(unittest.IsolatedAsyncioTestCase):
         smtp.starttls.assert_called_once()
         smtp.send_message.assert_called_once()
         msg = smtp.send_message.call_args.args[0]
-        self.assertEqual(msg["To"], "hets8949@gmail.com")
+        self.assertEqual(smtp.send_message.call_args.kwargs["to_addrs"], ["a@example.org", "b@example.org"])
+        self.assertNotIn("example.org", str(msg["To"]))
         self.assertIn("Tara", msg.get_body(preferencelist=("plain",)).get_content())
         self.assertIn("music", msg.get_body(preferencelist=("plain",)).get_content())
         self.assertIn("Please contact", msg.get_body(preferencelist=("plain",)).get_content())
         self.assertEqual(self.ws.send_json.await_args.args[0]["status"], "accepted")
+
+    def test_mood_and_long_favorites(self):
+        for text in ("I am feeling really low today.", "I'm sad", "मैं उदास हूँ"):
+            self.assertTrue(support.low_mood(text))
+        for text in ("I was sad", "I am not feeling low", "He said I feel low", "I feel low, don't email"):
+            self.assertFalse(support.low_mood(text))
+        items = ", ".join(f"item {i}" for i in range(50))
+        self.assertEqual(support.merge_favorites(items, "tea"), items + ", tea")
+        with patch.dict(os.environ, {"SUPPORT_RECIPIENTS": "bad\nBcc: a@example.org"}):
+            self.assertFalse(support.configured())
 
     async def test_disabled_unconfigured_and_rejected_mail_are_truthful(self):
         with patch("app.support.send_email", side_effect=smtplib.SMTPAuthenticationError(535, b"error")) as send:

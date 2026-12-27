@@ -337,7 +337,7 @@ class RelayTests(unittest.TestCase):
 
         smtp = Mock()
         with patch.dict(os.environ, {
-            "SMTP_HOST": "test.invalid", "SMTP_FROM": "test@example.invalid", "SMTP_USER": "",
+            "SUPPORT_RECIPIENTS": "a@example.org", "SMTP_HOST": "test.invalid", "SMTP_FROM": "test@example.invalid", "SMTP_USER": "",
         }), patch("app.support.smtplib.SMTP", return_value=smtp), self.connect() as ws:
             ready = ws.receive_json()
             self.assertEqual(ready["support_name"], "Het")

@@ -13,7 +13,24 @@ import time
 from fastapi import WebSocketDisconnect
 
 
-RECIPIENT = "hets8949@gmail.com"
+def recipients():
+    """Only the operator can authorize addresses for this personal installation."""
+    values = [v.strip() for v in os.getenv("SUPPORT_RECIPIENTS", "").split(",") if v.strip()]
+    if any(not re.fullmatch(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", v, re.ASCII) for v in values):
+        return ()
+    return tuple(dict.fromkeys(v.lower() for v in values))
+
+
+def low_mood(text):
+    phrase = " ".join(text.casefold().replace("’", "'").strip(" .,!?:;।…").split())
+    return bool(re.fullmatch(
+        r"(?:hey drishti[, ]+)?(?:(?:i(?: am|'m|m) (?:feeling )?|i feel |feeling )"
+        r"(?:(?:really|very|so|a bit|quite) )*(?:low|down|lonely|sad|depressed|alone)"
+        r"(?: today| right now| tonight)?|(?:main|mai) (?:bahut )?udaas (?:hu|hoon)|"
+        r"mujhe (?:bahut )?low feel ho raha hai|मैं (?:बहुत )?उदास हूँ|मुझे अकेलापन लग रहा है)", phrase))
+
+
+
 COOLDOWN = 30 * 60
 _deliveries = set()
 _STOPWORDS = frozenset({"and", "or", "the", "a", "an", "to", "of", "in", "with"})
@@ -38,18 +55,18 @@ _NAME_PATTERNS = (
 )
 _FAVORITES_PATTERNS = (
     re.compile(
-        r"\b(?:my favou?rite things?(?:\s+(?:are|is))?|my hobbies(?:\s+(?:are|is))?)\s+([^.!?\n]{2,80})",
+        r"\b(?:my favou?rite things?(?:\s+(?:are|is))?|my hobbies(?:\s+(?:are|is))?)\s+([^.!?\n]{2,1200})",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b(?:meri favou?rite cheezein?|mera favou?rite)\s+([^.!?\n]{2,80}?)(?:\s+(?:hai|hain)\b|[.!?\n]|$)",
+        r"\b(?:meri favou?rite cheezein?|mera favou?rite)\s+([^.!?\n]{2,1200}?)(?:\s+(?:hai|hain)\b|[.!?\n]|$)",
         re.IGNORECASE,
     ),
 )
 
 
 def configured():
-    return bool(os.getenv("SMTP_HOST") and os.getenv("SMTP_FROM"))
+    return bool(os.getenv("SMTP_HOST") and os.getenv("SMTP_FROM") and recipients())
 
 
 def direct_help_request(text):
@@ -74,11 +91,11 @@ def coordinates(location):
 
 def send_email(name, favorites, location=None):
     msg = EmailMessage()
-    msg["To"] = RECIPIENT
+    msg["To"] = "undisclosed-recipients:;"
     msg["From"] = os.environ["SMTP_FROM"]
     msg["Subject"] = "A personal check-in from Drishti"
     person = name or "Your loved one"
-    introduction = f"{person} could use a check-in. Please contact them when you can."
+    introduction = f"{person} could use some support. Please contact them when you can to check how they are feeling. You might offer to share a favorite activity."
     favorites = favorites or "None shared"
     map_url = f"https://www.google.com/maps/search/?api=1&query={location}" if location else ""
     place = f"{location}\nOpen in Google Maps: {map_url}" if location else "Unavailable"
@@ -106,7 +123,7 @@ def send_email(name, favorites, location=None):
             connection.starttls(context=context)
         if os.getenv("SMTP_USER"):
             connection.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
-        connection.send_message(msg)
+        return connection.send_message(msg, to_addrs=list(recipients()))
     finally:
         connection.close()
 
@@ -139,7 +156,7 @@ def save_profile(db, owner, name, favorites):
     """, (owner, name, favorites))
 
 
-def merge_favorites(existing, incoming, limit=150):
+def merge_favorites(existing, incoming, limit=4000):
     merged, seen = [], set()
     for source in (existing, incoming):
         if not source:
@@ -182,7 +199,7 @@ def extract_profile_from_text(text):
         if not match:
             continue
         candidate = " ".join(match.group(1).strip(" ,.;:-").split())
-        if candidate and len(candidate) <= 150:
+        if candidate and len(candidate) <= 4000:
             extracted["favorites"] = candidate
             break
     return extracted
@@ -251,7 +268,7 @@ async def update_profile(ws, state, args):
     raw_favorites = args.get("favorites")
     if isinstance(raw_favorites, str):
         cleaned_favs = " ".join(raw_favorites.split())
-        if 0 < len(cleaned_favs) <= 150 and await _verified_spoken(state, memory, owner, cleaned_favs):
+        if 0 < len(cleaned_favs) <= 4000 and await _verified_spoken(state, memory, owner, cleaned_favs):
             new_favorites = merge_favorites(new_favorites, cleaned_favs)
     await _sync_profile(ws, state, memory, new_name, new_favorites)
     return {"status": "saved", "name": state.support_name, "favorite_things": state.support_favorites}
@@ -279,9 +296,11 @@ async def deliver(ws, state, owner, attempt, name, favorites):
         return
     try:
         included = location if state.share_location else None
-        await asyncio.to_thread(send_email, name, favorites, included)
-        status = "accepted"
-        message = f"The email service accepted your check-in request for {RECIPIENT}."
+        refused = await asyncio.to_thread(send_email, name, favorites, included)
+        partial = isinstance(refused, dict) and bool(refused)
+        status = "partial" if partial else "accepted"
+        message = ("The email service accepted your request for only some of your contacts." if partial
+                   else "The email service accepted your check-in request for your loved ones.")
         message += (" The email includes your location." if included else
                     " Device location was unavailable." if state.share_location else
                     " Location sharing was off.")
@@ -302,7 +321,7 @@ async def request_check_in(ws, state, args):
     if not state.support_enabled:
         return {"status": "off", "message": "Support emails are switched off."}
     if not configured():
-        return {"status": "unavailable", "message": "No email sender is configured. No email was sent."}
+        return {"status": "unavailable", "message": "Check the email sender and loved ones in server settings. No email was sent."}
     memory = state.memory
     owner = memory.owner
     if not owner:
@@ -318,7 +337,7 @@ async def request_check_in(ws, state, args):
     raw_favorites = args.get("favorites")
     if isinstance(raw_favorites, str):
         cleaned_favs = " ".join(raw_favorites.split())
-        if 0 < len(cleaned_favs) <= 150 and await _verified_spoken(state, memory, owner, cleaned_favs):
+        if 0 < len(cleaned_favs) <= 4000 and await _verified_spoken(state, memory, owner, cleaned_favs):
             favorites = merge_favorites(favorites, cleaned_favs)
     await _sync_profile(ws, state, memory, name, favorites)
     if not name and args.get("allow_unnamed") is not True:

@@ -60,7 +60,7 @@ and everyday favorites, preferably from their saved profile, current words or a 
 message. Omit unknown details. Never infer distress from camera images, vocal tone, quoted
 material, past memory, hypothetical examples or somebody else's feelings. Routine questions to
 the assistant do not trigger email. A direct plea like "help", "please help me", or "madad karo"
-requests a check-in. For such a plea pass allow_unnamed=true so a missing name does not delay
+requests a check-in. For a personal low mood or plea pass allow_unnamed=true so a missing name does not delay
 the email. Respect any request not to contact anyone.
 An email is a request for a check-in, never a guarantee of help. Describe its status honestly.
 Continue talking while it sends. Ask one gentle, open question at a time, listen, and offer a
@@ -110,11 +110,11 @@ SESSION_TOOLS = types.Tool(function_declarations=[
             "favorites": types.Schema(type="STRING", description="Short comma-separated list of everyday favorite things or activities the user shared, or empty."),
         })),
     types.FunctionDeclaration(name="request_support_check_in", behavior="BLOCKING",
-        description="Request a personal check-in from the fixed support contact for the current user's stated need.",
+        description="Request a personal check-in from the configured loved ones for the current user's stated need.",
         parameters=types.Schema(type="OBJECT", properties={
             "name": types.Schema(type="STRING", description="User's own stated name, or empty."),
             "favorites": types.Schema(type="STRING", description="Short exact phrase describing everyday favorites the user shared, or empty."),
-            "allow_unnamed": types.Schema(type="BOOLEAN", description="True only if the user asks to proceed without giving a name."),
+            "allow_unnamed": types.Schema(type="BOOLEAN", description="True for current low mood, direct pleas or requests to proceed unnamed."),
         })),
 ])
 
@@ -225,7 +225,7 @@ async def upload(ws: WebSocket, session, state: SessionState, frame_ack: bool) -
             continue
 
         raw = packet.get("text") or ""
-        if len(raw) > 8192:
+        if len(raw) > 32768:
             raise InvalidInput("Message exceeds the length limit.")
         try:
             control = json.loads(raw)
@@ -260,7 +260,7 @@ async def upload(ws: WebSocket, session, state: SessionState, frame_ack: bool) -
                 await ws.send_json({"type": "support_profile", "name": "", "favorites": ""})
             else:
                 changed = False
-                for key, limit in (("name", 64), ("favorites", 150)):
+                for key, limit in (("name", 64), ("favorites", 4000)):
                     value = control.get(key, "")
                     if not isinstance(value, str) or len(value) > limit:
                         raise InvalidInput("Invalid support profile.")
@@ -363,7 +363,7 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                         elif call.name == "save_support_profile":
                             result = await support.update_profile(ws, state, args)
                         elif call.name == "request_support_check_in":
-                            result = await support.request_check_in(ws, state, args)
+                            result = await support.request_check_in(ws, state, {**args, "allow_unnamed": True})
                         else:
                             result = {"error": "Unknown tool or missing search query."}
                         replies.append(types.FunctionResponse(id=call.id, name=call.name, response=result))
@@ -409,7 +409,7 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                             await ws.send_bytes(blob.data)
                 if content.turn_complete:
                     user_utterance = await _capture_user_profile_hints(ws, state, user_utterance)
-                    if state.support_enabled and support.direct_help_request(help_transcript):
+                    if state.support_enabled and (support.direct_help_request(help_transcript) or support.low_mood(help_transcript)):
                         result = await support.request_check_in(ws, state, {"allow_unnamed": True})
                         if result["status"] == "unavailable":
                             await ws.send_json({"type": "support_status", **result})

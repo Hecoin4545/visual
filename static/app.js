@@ -297,7 +297,7 @@ async function connect(session) {
           saveSupportPreferences();
         }
         if ('support_mail_configured' in msg) {
-          $('support-mail-status').textContent = msg.support_mail_configured ? '' : 'An outgoing email sender has not been configured on this server.';
+          $('support-mail-status').textContent = msg.support_mail_configured ? '' : 'Configure SMTP and SUPPORT_RECIPIENTS on this server to enable check-ins.';
           control('support_preferences', supportPreferences());
         }
         $('memory-status').textContent = msg.memory_available === false
