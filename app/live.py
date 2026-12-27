@@ -5,13 +5,13 @@ import json
 import os
 import time
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from fastapi import WebSocket, WebSocketDisconnect
 from google import genai
 from google.genai import types
 
-from . import directions, sarvam, support
+from . import directions, routine, sarvam, support
 from .memory import ConversationMemory, initialize, recent
 from .vision import prepare_frame
 from .watch import CameraWatch
@@ -96,7 +96,7 @@ RECALL_TOOL = types.Tool(function_declarations=[types.FunctionDeclaration(
 )])
 
 SESSION_TOOLS = types.Tool(function_declarations=[
-    directions.TOOL,
+    directions.TOOL, routine.TOOL,
     types.FunctionDeclaration(name="set_camera_watch", behavior="BLOCKING",
         description="Start or replace a requested visual watch. An empty condition stops it.",
         parameters=types.Schema(type="OBJECT", properties={"condition": types.Schema(
@@ -123,7 +123,7 @@ SESSION_TOOLS = types.Tool(function_declarations=[
 def live_config(language: str, handle: str | None = None, memory_enabled: bool = False) -> types.LiveConnectConfig:
     return types.LiveConnectConfig(
         response_modalities=["AUDIO"],
-        system_instruction=INSTRUCTIONS + directions.INSTRUCTIONS + (MEMORY_INSTRUCTIONS if memory_enabled else "")
+        system_instruction=INSTRUCTIONS + directions.INSTRUCTIONS + routine.INSTRUCTIONS + (MEMORY_INSTRUCTIONS if memory_enabled else "")
         + "\nInitial response language: " + LANGUAGES[language],
         tools=[types.Tool(function_declarations=SESSION_TOOLS.function_declarations +
                           (RECALL_TOOL.function_declarations if memory_enabled else []))],
@@ -163,6 +163,7 @@ class SessionState:
     language: str
     memory: ConversationMemory
     watch: CameraWatch
+    pending: dict = field(default_factory=dict)
     route: str | None = None
     support_enabled: bool = False
     support_name: str = ""
@@ -236,7 +237,12 @@ async def upload(ws: WebSocket, session, state: SessionState, frame_ack: bool) -
         kind = control.get("type") if isinstance(control, dict) else None
         if kind == "stop":
             return
-        if kind == "audio_end":
+        if kind == "action_result":
+            token, result = control.get("id"), control.get("result")
+            future = state.pending.get(token) if isinstance(token, str) else None
+            if future and not future.done() and isinstance(result, dict):
+                future.set_result(result)
+        elif kind == "audio_end":
             await session.send_realtime_input(audio_stream_end=True)
         elif kind == "camera_off":
             await invalidate_camera(session, state)
@@ -348,6 +354,8 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                         if call.name == "recall_conversation" and isinstance(args.get("query"), str):
                             matches = await state.memory.recall(args["query"], args.get("oldest") is True)
                             result = {"messages": matches} if matches is not None else {"error": "Memory unavailable."}
+                        elif call.name == "routine":
+                            result = await routine.browser_action(ws, state, call.name, args)
                         elif call.name == "directions":
                             result = await directions.route(ws, state, args)
                             routed = True

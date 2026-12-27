@@ -1,3 +1,4 @@
+import { routinePanel, localTime } from './routine.js';
 import { Camera, Voice, MediaUplink } from './media.js';
 import { icon, setupVisuals } from './visuals.js';
 import { checkInPosition } from './location.js';
@@ -17,6 +18,7 @@ let camBusy = null, promptBusy = false, timer, frameTask, lastFrameAt = -Infinit
 let lastFrameGeneration = -1;
 let messages = 0, entries = {}, motionTick = 0;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const updateRoutine = routinePanel(text => notice(text));
 const bars = [...document.querySelectorAll('.wave b')];
 const memoryDescription = $('memory-status').textContent;
 const sessionOnlyDescription = 'Saved memory is unavailable. Follow-ups work within this live session.';
@@ -238,6 +240,9 @@ function transcript(role, text) {
 $('dismiss-map').onclick = () => { $('route').hidden = true; };
 function receive(message) {
   switch (message.type) {
+    case 'routine':
+      control('action_result', {id:message.id, result:{...updateRoutine(message.args), localTime:localTime(new Date())}});
+      break;
     case 'directions':
       $('route-label').textContent = message.message;
       $('map-link').href = message.url;

@@ -2,6 +2,7 @@ import asyncio
 import io
 import os
 import tempfile
+import threading
 import unittest
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -70,10 +71,15 @@ class RelayTests(unittest.TestCase):
         self.addCleanup(self.env.stop)
         self.session = FakeSession()
 
+        self.disconnected = threading.Event()
+
         @asynccontextmanager
         async def fake_connect(language, handle, memory_enabled=False):
             self.session.events = asyncio.Queue()
-            yield self.session
+            try:
+                yield self.session
+            finally:
+                self.disconnected.set()
 
         provider = patch("app.live.connect_provider", fake_connect)
         provider.start()
@@ -221,6 +227,9 @@ class RelayTests(unittest.TestCase):
             self.assertEqual(ws.receive_json()["text"], "First fragment")
             self.assertEqual(ws.receive_json()["type"], "interrupted")
             self.assertEqual(ws.receive_json()["text"], "Wait")
+            # Let the bridge process the disconnect before TestClient cancels its scope.
+            ws.close()
+            self.assertTrue(self.disconnected.wait(3))
         with self.connect() as ws:
             ws.receive_json()
             history = self.session.turns[-1].parts[0].text
@@ -262,6 +271,27 @@ class RelayTests(unittest.TestCase):
         self.assertIsNotNone(config.context_window_compression)
         self.assertIn("Hinglish", config.system_instruction)
         self.assertIn("primary speaker", config.system_instruction)
+
+    def test_voice_reminder_waits_for_browser(self):
+        async def tool(**media):
+            await self.session.events.put(types.LiveServerMessage(tool_call={"function_calls": [{
+                "name": "routine", "id": "r", "args": {"action": "list"}
+            }]}))
+
+        async def answer(*, function_responses):
+            self.assertEqual(function_responses[0].response["items"], [])
+            await self.session.events.put(types.LiveServerMessage(server_content={"turn_complete": True}))
+
+        self.session.send_realtime_input = tool
+        self.session.send_tool_response = answer
+        with self.connect() as ws:
+            ws.receive_json()
+            ws.send_bytes(bytes([1, 0, 0]))
+            request = ws.receive_json()
+            self.assertEqual(request["type"], "routine")
+            ws.send_json({"type": "action_result", "id": request["id"], "result": {"items": []}})
+            self.assertEqual(ws.receive_json()["type"], "turn_complete")
+            ws.send_json({"type": "stop"})
 
     def test_spoken_help_without_tool_call_or_saved_name(self):
         self.client.get("/api/status")

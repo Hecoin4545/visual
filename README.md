@@ -60,6 +60,12 @@ To enable delivery, set `SMTP_HOST`, `SMTP_FROM`, `SMTP_USER` and `SMTP_PASSWORD
 
 The email includes the shared name and favorites in HTML and plain text. To share a location snapshot, select **Include my current location in each check-in email** under **Support emails** and allow browser location access when prompted. Use HTTPS or localhost. Turning on sharing checks browser access immediately. For each eligible check-in Drishti requests a device fix at most 30 seconds old, retries with approximate positioning if high accuracy fails, and includes coordinates and a Google Maps link when available. If access is denied or the request times out, the email still goes out. Coordinates are used for the email only and are not saved in conversation memory or browser storage. A direct spoken plea such as "help", "please help me", or "madad karo" queues the same check-in even without a saved name. Detected profile details are saved in SQLite and browser storage. The service uses SQLite to suppress duplicate attempts from the same browser for 30 minutes, including after a reconnect. A definite rejection can be retried after a minute. The interface distinguishes mail-server acceptance from failure or uncertain delivery. A recipient may not read the message immediately.
 
+## Daily routine
+
+Use voice to add, list or remove reminders. Try “Remind me about my dentist appointment tomorrow at 2 PM”, “Remember Anita’s birthday on 10 May”, “Remind me to take my keys when I leave” and “I’m leaving home”. Birthdays repeat yearly with a heads-up within 24 hours. Reporting an activity at similar times on three different days prompts an offer of a daily reminder ten minutes earlier. Confirm to schedule it. Clear observations with **Clear routine learning**.
+
+Schedules and up to 90 observations live in browser storage. Voice commands also enter conversation history. Leave the page open for speech and optional notifications. Suspended tabs catch up on resume. Use an independent alarm for time-critical events.
+
 ## Directions
 
 Say “I want to go from Ahmedabad to Gandhinagar by transit” or “Walk to the nearest pharmacy”. Check the spoken route and say “Open Maps”. If the browser blocks the new tab, select **Open directions**. Walking is the default. Maps resolves addresses and can use device location when you omit the departure point. Camera landmark tracking remains separate.
