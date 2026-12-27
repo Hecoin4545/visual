@@ -6,3 +6,6 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 /data/
+
+node_modules/
+/static/voice-client.js

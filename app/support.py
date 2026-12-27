@@ -30,7 +30,6 @@ def low_mood(text):
         r"mujhe (?:bahut )?low feel ho raha hai|मैं (?:बहुत )?उदास हूँ|मुझे अकेलापन लग रहा है)", phrase))
 
 
-
 COOLDOWN = 30 * 60
 _deliveries = set()
 _STOPWORDS = frozenset({"and", "or", "the", "a", "an", "to", "of", "in", "with"})
@@ -55,7 +54,7 @@ _NAME_PATTERNS = (
 )
 _FAVORITES_PATTERNS = (
     re.compile(
-        r"\b(?:my favou?rite things?(?:\s+(?:are|is))?|my hobbies(?:\s+(?:are|is))?)\s+([^.!?\n]{2,1200})",
+        r"\b(?:my favou?rite (?:things?|items?)(?:\s+(?:are|is))?|my hobbies(?:\s+(?:are|is))?)\s+([^.!?\n]{2,1200})",
         re.IGNORECASE,
     ),
     re.compile(

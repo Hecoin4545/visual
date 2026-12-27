@@ -124,6 +124,8 @@ class CameraWatch:
         if age >= 4:
             text = f"In the image from {age} seconds ago: {text}"
         await self.ws.send_json({"type": "watch_alert", "text": text})
+        if session is None:
+            return True
         try:
             await session.send_client_content(turns=types.Content(role="user", parts=[types.Part(
                 text="Requested camera watch notification. Speak this recent observation aloud once "

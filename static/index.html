@@ -22,9 +22,14 @@
   <main id="main" tabindex="-1">
     <div class="intro">
       <div><h1>Assistant workspace</h1><p>Explore your surroundings with your camera and voice.</p></div>
+      <div class="voice-settings">
+      <label class="language"><i data-icon="wave"></i><span class="sr">Voice service</span>
+        <select id="engine"><option value="auto">Voqalize if available</option><option value="live">Gemini Live</option></select><i data-icon="chevron"></i>
+      </label>
       <label class="language"><i data-icon="globe"></i><span class="sr">Conversation language</span>
         <select id="language"><option value="en">English</option><option value="hi">हिन्दी</option><option value="hinglish">Hinglish</option></select><i data-icon="chevron"></i>
       </label>
+      </div>
     </div>
     <div id="notice" class="notice" hidden><i data-icon="info"></i><span></span><button class="plain" aria-label="Dismiss message"><i data-icon="x"></i></button></div>
     <section id="telegram-call" class="action-card" aria-label="Telegram call" hidden>
@@ -33,7 +38,7 @@
       <button class="plain" id="call-cancel">Cancel call</button>
     </section>
     <a id="telegram-link" class="secondary" target="_blank" rel="noopener noreferrer" hidden>Open Telegram</a>
-    <section id="route" class="action-card" aria-label="Directions" hidden>
+    <section id="route" data-stage-id="route" class="action-card" aria-label="Directions" hidden>
       <span id="route-label" role="status"></span>
       <a class="secondary" id="map-link" target="_blank" rel="noopener noreferrer">Open directions</a>
       <button id="dismiss-map" class="plain">Dismiss route</button>
@@ -42,7 +47,7 @@
       <section class="panel camera-panel" aria-labelledby="camera-title">
         <div class="panel-heading"><div class="heading"><i data-icon="video"></i><h2 id="camera-title">Camera view</h2></div>
           <span class="pill" id="camera-state"><span class="dot"></span>Offline</span></div>
-        <div class="viewfinder" id="preview">
+        <div class="viewfinder" id="preview" data-stage-id="preview">
           <canvas id="landscape" aria-hidden="true"></canvas><video id="camera" muted autoplay playsinline hidden aria-label="Live camera preview"></video>
           <div class="frame-corners" aria-hidden="true"><b></b><b></b><b></b><b></b></div>
           <div class="feed-label"><span></span> <span id="feed-label">CAMERA FEED</span></div>
@@ -82,7 +87,7 @@
         <button class="prompt" data-prompt="currency"><span class="tile mint"><i data-icon="scan"></i></span><span><strong>Count Indian notes</strong><small>“How many rupees can you see?”</small></span><i data-icon="play"></i></button>
       </div>
     </section>
-    <details class="support-options" open id="routine">
+    <details class="support-options" open id="routine" data-stage-id="routine">
       <summary>Daily routine &amp; reminders</summary>
       <p>Try “Remind me to take my medication every day at 8 AM”, “My appointment is Friday at noon”, “Remember Tara’s birthday on May 6” or “Remind me to take my keys when I leave”. Say “I’m leaving home” for your checklist.</p>
       <p>Keep this page open for alerts. Sleeping devices and background tabs may delay them. Use a separate alarm for critical reminders. Schedules and routine observations stay in this browser.</p>
@@ -91,7 +96,7 @@
       <button class="secondary support-clear" id="routine-notify">Allow notifications</button>
       <button class="secondary support-clear" id="forget-routine">Clear routine learning</button>
     </details>
-    <details class="support-options" id="telegram">
+    <details class="support-options" id="telegram" data-stage-id="telegram">
       <summary>Telegram contacts</summary>
       <p>Add a name, then say “Call Mum” and “Confirm call”. For automatic calls, use the local Drishti extension and paste the private chat URL from Telegram Web K. With a username or without the extension, select Call in Telegram.</p>
       <form id="telegram-form">
@@ -101,7 +106,7 @@
       </form>
       <ul id="telegram-list"></ul><p role="status" id="telegram-status"></p>
     </details>
-    <details class="support-options" open><summary>Support emails</summary>
+    <details class="support-options" data-stage-id="support" open><summary>Support emails</summary>
       <p>Drishti emails your configured loved ones with your shared name and all saved favorites, asking them to check on you when you say you feel low or need someone’s help. Say “My favorite things are tea, cricket and music” to add favorites. A missing name won’t delay an email.</p>
       <label><input type="checkbox" id="support-enabled"> Enable automatic check-in emails</label>
       <label><input type="checkbox" id="support-location"> Include my current location in each check-in email</label>
@@ -119,7 +124,7 @@
   <div class="sr" id="announcement" role="status" aria-live="polite" aria-atomic="true"></div>
   <dialog id="help-dialog" aria-labelledby="help-title"><div class="dialog-head"><h2 id="help-title">Using Drishti AI</h2><button class="plain" id="close-help" aria-label="Close help"><i data-icon="x"></i></button></div>
     <ol><li><strong>Choose Start camera &amp; voice.</strong> Allow camera and microphone access, then point the camera toward what you want to ask about.</li>
-    <li><strong>Speak when you hear “Listening.”</strong> Ask in English, Hindi or Hinglish. You can ask follow-ups or interrupt Drishti mid-answer. Tap the microphone to pause or resume listening.</li>
+    <li><strong>Speak after the greeting or “Listening” cue.</strong> Ask in English, Hindi or Hinglish. You can ask follow-ups or interrupt Drishti mid-answer. Tap the microphone to pause or resume listening.</li>
     <li><strong>Ask a follow-up.</strong> Keep the camera steady for text. Quick prompts also work with the microphone paused.</li></ol>
     <p>Use Repeat response to hear the last answer again. Stop assistant releases the microphone and camera and ends the live session.</p>
     <p>Try “Let me know when someone appears at the door.” Keep the camera facing the doorway and the page open. Drishti checks about every five seconds and announces a visible match. Say “stop watching” to end the watch.</p>

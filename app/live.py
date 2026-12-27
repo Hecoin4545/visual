@@ -6,6 +6,7 @@ import os
 import time
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from fastapi import WebSocket, WebSocketDisconnect
 from google import genai
@@ -164,6 +165,7 @@ class SessionState:
     language: str
     memory: ConversationMemory
     watch: CameraWatch
+    local_time: str = ""
     pending: dict = field(default_factory=dict)
     route: str | None = None
     support_enabled: bool = False
@@ -181,6 +183,8 @@ class SessionState:
 
 
 async def context_note(session, text: str) -> None:
+    if session is None:
+        return
     await session.send_client_content(
         turns=types.Content(role="user", parts=[types.Part(text=text)]), turn_complete=False,
     )
@@ -204,7 +208,7 @@ async def upload(ws: WebSocket, session, state: SessionState, frame_ack: bool) -
         if binary is not None:
             media, data = binary[:1], binary[1:]
             now = time.monotonic()
-            if media == b"\x01" and 0 < len(data) <= 32000 and len(data) % 2 == 0:
+            if session and media == b"\x01" and 0 < len(data) <= 32000 and len(data) % 2 == 0:
                 if state.last_frame and now - state.captured_at > 4:
                     await invalidate_camera(session, state)
                 state.awaiting_transcription = True
@@ -216,7 +220,9 @@ async def upload(ws: WebSocket, session, state: SessionState, frame_ack: bool) -
                     raise InvalidInput(str(exc)) from exc
                 state.last_frame, state.captured_at = frame, now
                 state.watch.offer(frame, state.language, session)
-                if now >= state.next_video_at:
+                if not session:
+                    state.quality = quality
+                elif now >= state.next_video_at:
                     if state.quality != quality and (quality != "normal" or state.quality is not None):
                         await context_note(session, f"Current camera image quality estimate: {quality}.")
                     state.quality = quality
@@ -243,7 +249,7 @@ async def upload(ws: WebSocket, session, state: SessionState, frame_ack: bool) -
             future = state.pending.get(token) if isinstance(token, str) else None
             if future and not future.done() and isinstance(result, dict):
                 future.set_result(result)
-        elif kind == "audio_end":
+        elif session and kind == "audio_end":
             await session.send_realtime_input(audio_stream_end=True)
         elif kind == "camera_off":
             await invalidate_camera(session, state)
@@ -258,6 +264,8 @@ async def upload(ws: WebSocket, session, state: SessionState, frame_ack: bool) -
             if not isinstance(control.get("enabled"), bool):
                 raise InvalidInput("Invalid support email preference.")
             state.support_enabled = control["enabled"]
+            with suppress(ValueError, TypeError):
+                state.local_time = datetime.fromisoformat(control.get("local_time")).isoformat(timespec="minutes")
             state.share_location = control.get("share_location") is True
             if not (state.support_enabled and state.share_location) and state.location_reply and not state.location_reply.done():
                 state.location_reply.set_result(None)
@@ -284,13 +292,14 @@ async def upload(ws: WebSocket, session, state: SessionState, frame_ack: bool) -
                 session,
                 ("Browser support email setting: enabled." if state.support_enabled
                  else "Browser support email setting: disabled. Do not request an email.")
+                + f" Current local time at setup: {state.local_time or 'unknown'}."
                 + f" Known user name: {state.support_name or 'not shared yet'}."
                 + f" Known favorite things: {state.support_favorites or 'none shared yet'}.",
             )
         elif kind == "language" and control.get("language") in tuple(LANGUAGES):
             state.language = control["language"]
             await context_note(session, "New response language preference: " + LANGUAGES[state.language])
-        elif kind == "prompt":
+        elif session and kind == "prompt":
             question = control.get("text")
             if not isinstance(question, str) or not 0 < len(question.strip()) <= 1200:
                 raise InvalidInput("Questions must contain between 1 and 1,200 characters.")
@@ -335,6 +344,42 @@ async def _capture_user_profile_hints(ws: WebSocket, state: SessionState, user_u
     return ""
 
 
+async def execute_tool(ws, state, session, call):
+    args = call.args or {}
+    if call.name == "recall_conversation" and isinstance(args.get("query"), str):
+        matches = await state.memory.recall(args["query"], args.get("oldest") is True)
+        result = {"messages": matches} if matches is not None else {"error": "Memory unavailable."}
+    elif call.name == "count_rupees":
+        result = await currency.count(state)
+        await ws.send_json({"type": "notice", "message": result["message"]})
+    elif call.name in ("routine", "telegram_call"):
+        result = await routine.browser_action(ws, state, call.name, args)
+    elif call.name == "directions":
+        result = await directions.route(ws, state, args)
+    elif call.name == "set_camera_watch":
+        condition = args.get("condition")
+        interval = args.get("interval_seconds", 5)
+        if not isinstance(condition, str) or len(condition) > 240:
+            result = {"error": "Provide one short visible condition."}
+        elif not isinstance(interval, (float, int)) or not 1 <= interval <= 86400:
+            result = {"error": "Choose an interval from one second to one day."}
+        elif condition.strip() and (not state.last_frame or time.monotonic() - state.captured_at > 4):
+            result = {"error": "Start the camera before setting a watch."}
+        else:
+            await state.watch.configure(condition.strip(), int(interval),
+                                        tracking=args.get("track_destination") is True)
+            if state.watch.condition:
+                state.watch.offer(state.last_frame, state.language, session)
+            result = {"watching": state.watch.condition, "interval_seconds": state.watch.interval}
+    elif call.name == "save_support_profile":
+        result = await support.update_profile(ws, state, args)
+    elif call.name == "request_support_check_in":
+        result = await support.request_check_in(ws, state, {**args, "allow_unnamed": True})
+    else:
+        result = {"error": "Unknown tool or missing search query."}
+    return result
+
+
 async def download(ws: WebSocket, session, state: SessionState) -> str:
     fallback = None
     try:
@@ -351,39 +396,8 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                 if event.tool_call:
                     replies = []
                     for call in event.tool_call.function_calls or []:
-                        args = call.args or {}
-                        if call.name == "recall_conversation" and isinstance(args.get("query"), str):
-                            matches = await state.memory.recall(args["query"], args.get("oldest") is True)
-                            result = {"messages": matches} if matches is not None else {"error": "Memory unavailable."}
-                        elif call.name == "count_rupees":
-                            result = await currency.count(state)
-                            await ws.send_json({"type": "notice", "message": result["message"]})
-                        elif call.name in ("routine", "telegram_call"):
-                            result = await routine.browser_action(ws, state, call.name, args)
-                        elif call.name == "directions":
-                            result = await directions.route(ws, state, args)
-                            routed = True
-                        elif call.name == "set_camera_watch":
-                            condition = args.get("condition")
-                            interval = args.get("interval_seconds", 5)
-                            if not isinstance(condition, str) or len(condition) > 240:
-                                result = {"error": "Provide one short visible condition."}
-                            elif not isinstance(interval, (float, int)) or not 1 <= interval <= 86400:
-                                result = {"error": "Choose an interval from one second to one day."}
-                            elif condition.strip() and (not state.last_frame or time.monotonic() - state.captured_at > 4):
-                                result = {"error": "Start the camera before setting a watch."}
-                            else:
-                                await state.watch.configure(condition.strip(), int(interval),
-                                                            tracking=args.get("track_destination") is True)
-                                if state.watch.condition:
-                                    state.watch.offer(state.last_frame, state.language, session)
-                                result = {"watching": state.watch.condition, "interval_seconds": state.watch.interval}
-                        elif call.name == "save_support_profile":
-                            result = await support.update_profile(ws, state, args)
-                        elif call.name == "request_support_check_in":
-                            result = await support.request_check_in(ws, state, {**args, "allow_unnamed": True})
-                        else:
-                            result = {"error": "Unknown tool or missing search query."}
+                        result = await execute_tool(ws, state, session, call)
+                        routed |= call.name == "directions"
                         replies.append(types.FunctionResponse(id=call.id, name=call.name, response=result))
                     if replies:
                         await session.send_tool_response(function_responses=replies)
@@ -456,7 +470,7 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
             await asyncio.gather(fallback, return_exceptions=True)
 
 
-async def run_session(ws: WebSocket, language: str, *, frame_ack: bool = False, owner: str | None = None) -> None:
+async def run_session(ws: WebSocket, language: str, *, frame_ack: bool = False, owner: str | None = None, voqalize: bool = False) -> None:
     memory = ConversationMemory(owner, ws)
     await memory.run(initialize)
     state = SessionState(language, memory, CameraWatch(ws))
@@ -464,6 +478,17 @@ async def run_session(ws: WebSocket, language: str, *, frame_ack: bool = False, 
         saved_profile = await memory.run(support.load_profile, memory.owner)
         if saved_profile:
             state.support_name, state.support_favorites = saved_profile
+
+    def ready():
+        return {"type": "ready", "frame_ack": frame_ack,
+                "support_mail_configured": support.configured(),
+                "support_name": state.support_name,
+                "support_favorites": state.support_favorites,
+                "memory_available": bool(memory.owner)}
+
+    if voqalize:
+        from .voqalize import run_voice
+        return await run_voice(ws, state, ready(), frame_ack)
     while True:
         async with connect_provider(state.language, state.resume_handle, bool(memory.owner)) as session:
             if memory.owner and not state.resume_handle:
@@ -471,11 +496,7 @@ async def run_session(ws: WebSocket, language: str, *, frame_ack: bool = False, 
                 if history:
                     await context_note(session, "Earlier conversation excerpts. Wait for the next question.\n"
                                        + json.dumps(history, ensure_ascii=False))
-            await ws.send_json({"type": "ready", "frame_ack": frame_ack,
-                                "support_mail_configured": support.configured(),
-                                "support_name": state.support_name,
-                                "support_favorites": state.support_favorites,
-                                "memory_available": bool(memory.owner)})
+            await ws.send_json(ready())
             incoming = asyncio.create_task(upload(ws, session, state, frame_ack))
             outgoing = asyncio.create_task(download(ws, session, state))
             try:

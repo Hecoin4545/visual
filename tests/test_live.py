@@ -65,7 +65,7 @@ class RelayTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.db_path = Path(folder.name) / "memory.sqlite3"
-        self.env = patch.dict(os.environ, {"GEMINI_API_KEY": "test-only", "SARVAM_API_KEY": "",
+        self.env = patch.dict(os.environ, {"VOQALIZE_AGENT_SECRET": "", "GEMINI_API_KEY": "test-only", "SARVAM_API_KEY": "",
                                           "DRISHTI_MEMORY_DB": str(self.db_path)})
         self.env.start()
         self.addCleanup(self.env.stop)

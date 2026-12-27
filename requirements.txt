@@ -6,3 +6,4 @@ opencv-python-headless>=4.12,<5
 numpy>=2,<3
 Pillow>=11.2,<14
 httpx>=0.28,<1
+voqalize-agent-sdk==0.18.0

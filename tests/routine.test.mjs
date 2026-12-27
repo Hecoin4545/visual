@@ -38,3 +38,9 @@ test('learns a leaving time on distinct days and asks before scheduling', () => 
   schedule(data,{action:'forget'});
   assert.deepEqual(data.history,[]);
 });
+
+test('a daily time without a date uses the next local occurrence', () => {
+  const data = {items:[]};
+  const {saved} = schedule(data,{action:'add',title:'pill',kind:'medication',when:'08:00',repeat:'daily'},start);
+  assert.equal(saved.when,'2026-12-28T08:00');
+});

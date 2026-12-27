@@ -155,3 +155,6 @@ dialog ol{padding-left:22px}dialog li,dialog p{line-height:1.55;margin-top:12px}
 #telegram-link[hidden]{display:none}
 #telegram-link,.support-options .secondary,.action-card .secondary{padding:10px 14px}
 #telegram-list{overflow-wrap:anywhere}
+
+.voice-settings{display:flex;gap:10px;flex-wrap:wrap}
+@media(max-width:960px){.intro{flex-wrap:wrap}}

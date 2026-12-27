@@ -13,7 +13,7 @@ const examples = {
 };
 let cues = true, cueUntil = 0, cueId = 0;
 let ws = null, ready = false, opening = null, epoch = 0;
-let uplink = null;
+let uplink = null, voqalize = null, lastVoiceReply = '';
 let micOn = false, micBusy = false, micPaused = false, thinking = false, speaking = false;
 let camBusy = null, promptBusy = false, timer, frameTask, lastFrameAt = -Infinity, speechAt = 0;
 let lastFrameGeneration = -1;
@@ -40,7 +40,7 @@ function renderSupportProfile() {
   $('support-clear').hidden = !supportProfile.name && !supportProfile.favorites;
 }
 function supportPreferences() {
-  return {enabled: $('support-enabled').checked, share_location: $('support-location').checked, ...supportProfile};
+  return {local_time:localTime(new Date()), enabled: $('support-enabled').checked, share_location: $('support-location').checked, ...supportProfile};
 }
 function saveSupportPreferences(prefs = supportPreferences()) {
   try { localStorage.setItem(supportKey, JSON.stringify(prefs)); } catch { /* Session only. */ }
@@ -86,13 +86,13 @@ $('support-clear').addEventListener('click', () => {
 });
 $('watch-stop').onclick = () => control('stop_watch');
 
-function announce(text, audible = true) {
+function announce(text, audible = true, replay = false) {
   $('announcement').textContent = text;
-  if (!audible || !cues || !window.speechSynthesis) return;
+  if (!audible || (!cues && !replay) || !window.speechSynthesis) return;
   window.speechSynthesis.cancel();
   const id = ++cueId;
   const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = 'en-IN';
+  utterance.lang = replay && $('language').value !== 'en' ? 'hi-IN' : 'en-IN';
   cueUntil = performance.now() + Math.min(6000, text.length * 68 + 400);
   utterance.onend = utterance.onerror = () => { if (id === cueId) cueUntil = 0; };
   window.speechSynthesis.speak(utterance);
@@ -175,7 +175,9 @@ function render() {
     $('voice-label').textContent = title;
     if (ready) announce(title, false);
   }
-  $('voice-hint').textContent = hint;
+  $('voice-hint').textContent = (ready ? (voqalize ? 'Voqalize · ' : 'Gemini Live · ') : '') + hint;
+  $('engine').disabled = !!(ready || opening || micBusy || promptBusy);
+  $('language').disabled = !!voqalize;
   $('mic').disabled = micBusy || promptBusy;
   $('mic').setAttribute('aria-label', micOn ? 'Pause microphone' : 'Start listening');
   if ($('mic').getAttribute('aria-pressed') !== String(micOn)) {
@@ -185,7 +187,7 @@ function render() {
   document.querySelector('.voice-panel').classList.toggle('engaged', ready);
   document.querySelector('.voice-panel').classList.toggle('speaking', speaking);
   if (!micOn) bars.forEach(b => b.style.transform = '');
-  $('repeat').disabled = !voice.hasResponse || thinking || speaking;
+  $('repeat').disabled = (voqalize ? !lastVoiceReply || !window.speechSynthesis : !voice.hasResponse) || thinking || speaking;
   $('stop').disabled = !(live || busy || ready || opening || micBusy || promptBusy);
   document.querySelectorAll('.prompt').forEach(b => b.disabled = promptBusy || micBusy);
 }
@@ -252,7 +254,7 @@ function receive(message) {
       $('route-label').textContent = message.message;
       $('map-link').href = message.url;
       $('route').hidden = false;
-      announce(message.message + '. Say Open Maps or select Open directions.', !speaking);
+      announce(message.message + '. Say Open Maps or select Open directions.', !speaking && !voqalize);
       break;
     case 'open_map':
       if (!$('route').hidden && $('map-link').href === message.url) {
@@ -265,13 +267,16 @@ function receive(message) {
       transcript(message.role,message.text);
       thinking = !speaking; break;
     case 'interrupted': voice.interrupt(); thinking = false; entries = {}; break;
-    case 'turn_complete': telegram.hear(entries.user?.textContent || ''); voice.finishTurn(); thinking = false; entries = {}; break;
+    case 'turn_complete':
+      if (voqalize) lastVoiceReply = entries.assistant?.textContent || '';
+      telegram.hear(entries.user?.textContent || '');
+      voice.finishTurn(); thinking = false; entries = {}; break;
     case 'watch_state':
       $('watch-bar').hidden = !message.condition;
       $('watch-label').textContent = message.condition ? 'Watching every ' + message.interval_seconds + 's for ' + message.condition : '';
       announce(message.condition ? $('watch-label').textContent : 'Camera watch stopped.', false);
       break;
-    case 'watch_alert': notice(message.text, false); break;
+    case 'watch_alert': notice(message.text, !!voqalize); break;
     case 'request_support_location': shareCheckInLocation(message.request_id); break;
     case 'support_profile':
       supportProfile = {name: message.name || '', favorites: message.favorites || ''};
@@ -289,7 +294,7 @@ function receive(message) {
   render();
 }
 const cancelled = () => new DOMException('Session ended.', 'AbortError');
-async function connect(session) {
+async function connect(session, fallback = false) {
   const response = await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(10000)});
   if (session !== epoch) throw cancelled();
   if (!response.ok) throw new Error('The assistant server is unavailable. Try again shortly.');
@@ -300,16 +305,42 @@ async function connect(session) {
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('language',$('language').value);
   url.searchParams.set('frame_ack','1');
+  if (!fallback && status.voqalize && $('engine').value === 'auto') url.searchParams.set('voqalize','1');
   const socket = new WebSocket(url);
   ws = socket; socket.binaryType = 'arraybuffer';
   await new Promise((resolve,reject) => {
-    const timeout = setTimeout(() => { reject(new Error('The connection timed out. Check the network and try again.')); socket.close(); },18000);
+    const timeout = setTimeout(() => { reject(new Error('The connection timed out. Check the network and try again.')); socket.close(); },35000);
     const fail = error => { clearTimeout(timeout); reject(error); };
-    socket.onmessage = event => {
+    socket.onmessage = async event => {
       if (ws !== socket) return;
       if (event.data instanceof ArrayBuffer) { voice.play(event.data); return; }
       const msg = JSON.parse(event.data);
       if (msg.type === 'ready') {
+        if (msg.voice_params) {
+          try {
+            const {createVoice} = await import('./voice-client.js');
+            if (ws !== socket) throw cancelled();
+            voqalize = createVoice({
+              enableMic:!micPaused && !promptBusy,
+              playing(value) {
+                if (ws !== socket) return;
+                speaking = value;
+                if (value) { thinking = false; silenceCue(); }
+                render();
+              },
+              disconnected() {
+                if (ws !== socket) return;
+                if (!ready) fail(new Error('Voqalize could not connect. Try Gemini Live.'));
+                else { endSession(false); notice('Voqalize disconnected. Start listening to reconnect.'); }
+              }
+            });
+            await voqalize.connect(msg.voice_params);
+            if (ws !== socket) throw cancelled();
+          } catch {
+            fail(new Error('Voqalize could not start. Check microphone access or select Gemini Live.'));
+            return;
+          }
+        }
         clearTimeout(timeout); ready = true;
         if ('support_name' in msg || 'support_favorites' in msg) {
           supportProfile = {
@@ -345,6 +376,16 @@ async function connect(session) {
       if (ws !== socket || !ready) return;
       endSession(false); notice('Connection lost. Tap the microphone to start a new conversation.');
     };
+  }).catch(async error => {
+    if (session !== epoch || !url.searchParams.has('voqalize')) throw error;
+    ws = null;
+    socket.close();
+    const previous = voqalize;
+    voqalize = null;
+    if (previous) await previous.close().catch(() => {});
+    if (session !== epoch) throw cancelled();
+    notice('Voqalize is unavailable. Connecting with Gemini Live.', false);
+    return connect(session, true);
   });
 }
 function ensureSession() {
@@ -354,6 +395,8 @@ function ensureSession() {
   opening = task; render(); return task;
 }
 function endSession(releaseCamera = true) {
+  voqalize?.close().catch(() => {}); voqalize = null;
+  lastVoiceReply = '';
   telegram.clear();
   $('route').hidden = true;
   $('watch-bar').hidden = true;
@@ -404,10 +447,11 @@ async function startListening(cameraReady = true) {
     }
     await ensureSession();
     if (session !== epoch) throw cancelled();
-    await voice.startMic();
+    if (voqalize) voqalize.mute(false);
+    else await voice.startMic();
     if (session !== epoch) throw cancelled();
     micOn = true;
-    if (!speaking && !thinking) announce('Listening.');
+    if (!voqalize && !speaking && !thinking) announce('Listening.');
   } catch (e) {
     if (session === epoch && e.name !== 'AbortError') {
       if (!ready) endSession(false);
@@ -419,13 +463,19 @@ async function startListening(cameraReady = true) {
 $('mic').onclick = async () => {
   if (micBusy) return;
   if (micOn) {
-    micPaused = true; micOn = false; voice.stopMic(); uplink?.endAudio(); render(); announce('Microphone paused.');
+    micPaused = true; micOn = false;
+    if (voqalize) voqalize.mute(true);
+    else { voice.stopMic(); uplink?.endAudio(); }
+    render(); announce('Microphone paused.');
   } else {
     micPaused = false; await startListening();
   }
 };
 $('stop').onclick = () => { endSession(); $('notice').hidden = true; announce('Assistant stopped. Camera and microphone are off.'); };
-$('repeat').onclick = async () => { await voice.unlock(); voice.repeat(); };
+$('repeat').onclick = async () => {
+  if (voqalize) announce(lastVoiceReply, true, true);
+  else { await voice.unlock(); voice.repeat(); }
+};
 $('sound').onclick = () => {
   cues = !cues; silenceCue(); $('sound').setAttribute('aria-pressed',String(cues));
   $('sound').innerHTML = icon(cues?'volume':'mute') + '<span>Voice cues ' + (cues?'on':'off') + '</span>';
@@ -461,7 +511,10 @@ prompts.forEach((button,i) => { button.onclick = async () => {
       if (session !== epoch) throw cancelled();
     }
     voice.interrupt(); entries = {};
-    control('prompt',{text:examples[$('language').value][i]}); thinking = true;
+    const text = examples[$('language').value][i];
+    thinking = true;
+    if (voqalize) await voqalize.prompt(text);
+    else control('prompt',{text});
     if (!micPaused && !micOn) await startListening();
   } catch (e) {
     if (session === epoch && e.name !== 'AbortError') {

@@ -1,7 +1,9 @@
 """Run with python -m uvicorn app.main:app."""
 
+import asyncio
 import os
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
+from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -15,7 +17,28 @@ from .memory import COOKIE, new_token, owner_key
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
-app = FastAPI(title="Drishti AI", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+def voice_configured():
+    return (all(os.getenv("VOQALIZE_" + key) for key in ("AGENT_ID", "AGENT_SECRET", "CORTEX_URL"))
+            and find_spec("voqalize") is not None and (ROOT / "static" / "voice-client.js").is_file())
+
+
+@asynccontextmanager
+async def lifespan(app):
+    relay = None
+    if voice_configured():
+        from .voqalize import relay_voice
+        relay = asyncio.create_task(relay_voice())
+    try:
+        yield
+    finally:
+        if relay:
+            relay.cancel()
+            await asyncio.gather(relay, return_exceptions=True)
+
+
+app = FastAPI(lifespan=lifespan, title="Drishti AI", docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.get("/api/status")
@@ -26,7 +49,7 @@ async def status(request: Request, response: Response):
         token = new_token()
     response.set_cookie(COOKIE, token, httponly=True, samesite="strict",
                         secure=request.url.scheme == "https", max_age=365 * 24 * 3600)
-    return {"configured": bool(os.getenv("GEMINI_API_KEY")), "model": configured_model()}
+    return {"configured": bool(os.getenv("GEMINI_API_KEY")), "model": configured_model(), "voqalize": voice_configured()}
 
 
 def same_origin(ws: WebSocket) -> bool:
@@ -56,7 +79,7 @@ def provider_error(exc: Exception) -> str:
 
 
 @app.websocket("/ws/live")
-async def live_socket(ws: WebSocket, language: str = "en", frame_ack: bool = False):
+async def live_socket(ws: WebSocket, language: str = "en", frame_ack: bool = False, voqalize: bool = False):
     if not same_origin(ws):
         await ws.close(code=1008)
         return
@@ -68,7 +91,10 @@ async def live_socket(ws: WebSocket, language: str = "en", frame_ack: bool = Fal
             await ws.send_json({"type": "error", "message": "The assistant needs a Gemini API key. Set GEMINI_API_KEY in the server's .env file and restart it."})
             await ws.close(code=1011)
             return
-        await run_session(ws, language, frame_ack=frame_ack, owner=owner_key(ws.cookies.get(COOKIE)))
+        owner = owner_key(ws.cookies.get(COOKIE))
+        if voqalize and (not voice_configured() or not owner):
+            raise InvalidInput("Voqalize needs a configured server and browser cookies.")
+        await run_session(ws, language, frame_ack=frame_ack, owner=owner, voqalize=voqalize)
     except WebSocketDisconnect:
         return
     except Exception as exc:

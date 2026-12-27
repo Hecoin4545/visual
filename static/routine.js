@@ -58,6 +58,8 @@ export function schedule(data, command, now = new Date()) {
     let when = command.when;
     if (Number.isInteger(command.in_minutes) && command.in_minutes > 0 && command.in_minutes <= 525600)
       when = localTime(new Date(now.getTime()+command.in_minutes*60000));
+    if (repeat === 'daily' && /^\d{2}:\d{2}$/.test(when))
+      when = localTime(now).slice(0,11) + when;
     const d = new Date(when);
     if (!Number.isFinite(d.getTime()) || localTime(d) !== when || d.getFullYear() < 2000 || d.getFullYear() > 2100)
       return {error:'Ask for a valid local date and time.'};

@@ -1,10 +1,10 @@
 # Drishti AI
 
-Drishti is a voice-first camera assistant for blind and low-vision users. Select English, Hindi or Hinglish and choose **Start camera & voice**. When you hear “Listening,” ask about the scene, an object’s position or a piece of text. Drishti detects speech automatically and keeps listening for follow-ups and interruptions.
+Drishti is a voice-first camera assistant for blind and low-vision users. Select English, Hindi or Hinglish and choose **Start camera & voice**. After the greeting or “Listening” cue, ask about the scene, an object’s position or a piece of text. Drishti detects speech automatically and keeps listening for follow-ups and interruptions.
 
 ## Run locally
 
-Use Python 3.11–3.13, a browser with MediaDevices and AudioWorklet support, and a Gemini Developer API key with access to the Live API. Obtain a key through [Google AI Studio](https://aistudio.google.com/apikey).
+Use Python 3.12–3.13, a browser with MediaDevices and AudioWorklet support, and a Gemini Developer API key with access to the Live API. Obtain a key through [Google AI Studio](https://aistudio.google.com/apikey).
 
 **Windows PowerShell** — from the project directory, run:
 
@@ -43,6 +43,21 @@ On macOS or Linux:
 ```
 
 Open [Drishti on localhost](http://localhost:8000). The local camera preview works before you configure a key. The microphone and quick prompts require the live service. Press Ctrl+C in the server terminal to shut it down.
+
+## Voqalize voice service
+
+The default **Voqalize if available** setting uses the self-hosted Drishti agent. To configure a new installation, create a self-hosted agent with [Cortex credentials](https://docs.voqalize.com/build/quickstart), then set VOQALIZE_AGENT_ID, VOQALIZE_AGENT_SECRET and VOQALIZE_CORTEX_URL in the private .env. The workspace must have session credits. Build the browser client with Node 22.12+ before starting Uvicorn.
+
+~~~bash
+npm ci
+npm run build
+~~~
+
+Start a single Uvicorn worker using the command above. It starts the Python brain and connects to Cortex. One process owns each browser socket and its associated voice session. Do not run multiple copies of the same relay agent. Choose the language before starting. English uses English speech, while Hindi and Hinglish use Hindi speech. If Voqalize is unconfigured or startup fails, the app uses Gemini Live. You can also choose Gemini Live directly.
+
+- Voqalize handles WebRTC microphone input, transcription, interruption, speech playback, quick prompt turns and Stage panel actions. The backend requests recording off and binds each call to a temporary server-generated reference. Voqalize processes speech and turn text. Protect the server behind access controls for any nonlocal deployment.
+- The agent handles direct check-ins and explicit routes, and uses Gemini for natural-language tool selection and vision. The same tools handle contacts, routines, check-ins, currency and navigation in both modes. The Gemini text and image model defaults to DRISHTI_WATCH_MODEL. Override the conversational model with DRISHTI_VOICE_MODEL. The Voqalize WebRTC connection carries no camera stream. A recent JPEG goes to Gemini with each visual-enabled turn, and camera watches make additional requests.
+- Drishti stores reminder schedules and Telegram contacts in browser storage. Spoken details may also appear in text history. Browser speech handles local alerts. Repeat uses browser speech for the last Voqalize reply and original audio in Gemini Live mode.
 
 ## Use the assistant
 
@@ -95,7 +110,7 @@ Python creates a SQLite database at `data/drishti.sqlite3` on the first live ses
 
 An HTTP-only cookie ties history to the browser profile. People sharing one profile share its memory. Other profiles or devices have separate histories. Clearing cookies loses the link to the stored text. The database stays on the server until the operator removes it. The visible transcript shows the current page's conversations.
 
-## How the live pipeline works
+## How Gemini Live mode works
 
 - The browser previews the camera at the device’s frame rate and samples fresh JPEGs roughly once per second during a live session. Speech onset and quick prompts request a recent frame. Camera shutdown, stale frames and switching invalidate the previous view. The server checks image dimensions, strips metadata with Pillow and estimates darkness and low detail with OpenCV.
 - A browser AudioWorklet converts microphone samples to mono 16 kHz PCM16LE in 40 ms chunks. The browser requests echo cancellation, noise suppression and automatic gain control. After detected speech and about 0.76 seconds of quiet, the browser signals the end of the utterance through the FastAPI bridge. The microphone and WebSocket stay open through the answer and the next question. Gemini's own voice activity detection also receives the continuous audio.
@@ -127,7 +142,13 @@ The included launch command binds to loopback for personal use. For deployment, 
 
 ```text
 app/main.py             FastAPI routes, browser origin checks and error handling
-app/live.py             Gemini configuration, streaming, VAD, turns and renewal
+app/live.py             Gemini Live, shared tools and browser controls
+app/voqalize.py         Voqalize Cortex brain, speech and panel actions
+browser/voice-client.js WebRTC client and Stage integration
+static/routine.js       Local reminders, alerts and routine learning
+app/currency.py         Indian banknote recognition and subtotals
+app/directions.py       Spoken routes and Google Maps handoff
+telegram-extension/     Optional Telegram Web K dialer
 app/memory.py           Browser-scoped SQLite transcript storage and retrieval
 app/vision.py           JPEG validation, resizing and image quality signals
 app/sarvam.py           Optional transcript-to-speech fallback
@@ -156,4 +177,4 @@ With Node.js 22.12 or newer, run the media tests:
 node --test tests/media.test.mjs
 ```
 
-Node is needed only for these tests. To verify real provider and device behavior, use the configured app with a camera and headphones. Read a known label aloud, move it to the opposite side of the image, ask a follow-up and interrupt the answer. Check both Hindi and Hinglish with the language control. These steps exercise model accuracy and acoustic echo handling beyond the simulated tests.
+Use npm test for all browser unit tests. Node also builds the Voqalize browser client. With the local server running on port 8000 and Chrome installed, run node tests/browser-smoke.mjs to exercise the mobile layout and simulated browser actions. To verify real provider and device behavior, use the configured app with a camera and headphones. Read a known label aloud, move it to the opposite side of the image, ask a follow-up and interrupt the answer. Check both Hindi and Hinglish with the language control. These steps exercise model accuracy and acoustic echo handling beyond the simulated tests.

@@ -1,0 +1,17 @@
+{
+  "dependencies": {
+    "@voqalize/client-transport": "0.6.0",
+    "@voqalize/stage": "0.2.0",
+    "@pipecat-ai/client-js": "1.20.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "1.66.1"
+  },
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild browser/voice-client.js --bundle --format=esm --minify --outfile=static/voice-client.js",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

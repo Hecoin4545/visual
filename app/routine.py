@@ -1,6 +1,7 @@
 """Browser-owned reminders with acknowledged voice actions."""
 
 import asyncio
+import re
 from uuid import uuid4
 
 from google.genai import types
@@ -41,3 +42,24 @@ async def browser_action(ws, state, kind, args):
         return {"error": "No confirmation from the browser. Check before retrying."}
     finally:
         state.pending.pop(token, None)
+
+
+def parse(text):
+    """Fast path for unambiguous recurring times and departure phrases."""
+    phrase = " ".join(text.replace("’", "'").strip(" .!?").split())
+    if phrase.casefold() in {"i'm leaving", "i'm leaving home", "i am leaving home", "i'm heading out"}:
+        return {"action": "leaving"}
+    match = re.fullmatch(
+        r"(?:please )?remind me (?:to )?(.+?) (?:before (?:i leave|leaving)|when i leave)(?: home)?",
+        phrase, re.I)
+    if match:
+        return {"action": "add", "kind": "belonging", "title": match[1]}
+    match = re.fullmatch(
+        r"(?:please )?remind me (?:to )?(.+?) (?:(every day|daily) )?at "
+        r"(1[0-2]|0?[1-9])(?::([0-5]\d))? ?([ap])\.?m\.?(?: (every day|daily))?", phrase, re.I)
+    if not match or not (match[2] or match[6]):
+        return None
+    hour = int(match[3]) % 12 + (12 if match[5].lower() == "p" else 0)
+    medication = re.search(r"\b(medications?|medicines?|pills?|tablets?)\b", match[1], re.I)
+    return {"action": "add", "title": match[1], "repeat": "daily",
+            "when": f"{hour:02d}:{match[4] or '00'}", "kind": "medication" if medication else "general"}
