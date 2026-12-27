@@ -11,7 +11,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from google import genai
 from google.genai import types
 
-from . import directions, routine, sarvam, support
+from . import currency, directions, routine, sarvam, support
 from .memory import ConversationMemory, initialize, recent
 from .vision import prepare_frame
 from .watch import CameraWatch
@@ -96,7 +96,7 @@ RECALL_TOOL = types.Tool(function_declarations=[types.FunctionDeclaration(
 )])
 
 SESSION_TOOLS = types.Tool(function_declarations=[
-    directions.TOOL, routine.TOOL,
+    currency.TOOL, directions.TOOL, routine.TOOL,
     types.FunctionDeclaration(name="set_camera_watch", behavior="BLOCKING",
         description="Start or replace a requested visual watch. An empty condition stops it.",
         parameters=types.Schema(type="OBJECT", properties={"condition": types.Schema(
@@ -123,7 +123,7 @@ SESSION_TOOLS = types.Tool(function_declarations=[
 def live_config(language: str, handle: str | None = None, memory_enabled: bool = False) -> types.LiveConnectConfig:
     return types.LiveConnectConfig(
         response_modalities=["AUDIO"],
-        system_instruction=INSTRUCTIONS + directions.INSTRUCTIONS + routine.INSTRUCTIONS + (MEMORY_INSTRUCTIONS if memory_enabled else "")
+        system_instruction=INSTRUCTIONS + currency.INSTRUCTIONS + directions.INSTRUCTIONS + routine.INSTRUCTIONS + (MEMORY_INSTRUCTIONS if memory_enabled else "")
         + "\nInitial response language: " + LANGUAGES[language],
         tools=[types.Tool(function_declarations=SESSION_TOOLS.function_declarations +
                           (RECALL_TOOL.function_declarations if memory_enabled else []))],
@@ -354,6 +354,9 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                         if call.name == "recall_conversation" and isinstance(args.get("query"), str):
                             matches = await state.memory.recall(args["query"], args.get("oldest") is True)
                             result = {"messages": matches} if matches is not None else {"error": "Memory unavailable."}
+                        elif call.name == "count_rupees":
+                            result = await currency.count(state)
+                            await ws.send_json({"type": "notice", "message": result["message"]})
                         elif call.name == "routine":
                             result = await routine.browser_action(ws, state, call.name, args)
                         elif call.name == "directions":

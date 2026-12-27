@@ -70,6 +70,10 @@ Schedules and up to 90 observations live in browser storage. Voice commands also
 
 Say “I want to go from Ahmedabad to Gandhinagar by transit” or “Walk to the nearest pharmacy”. Check the spoken route and say “Open Maps”. If the browser blocks the new tab, select **Open directions**. Walking is the default. Maps resolves addresses and can use device location when you omit the departure point. Camera landmark tracking remains separate.
 
+## Indian banknotes
+
+Place notes flat, apart and entirely inside the camera view. Ask “How many rupees can you see?” or choose **Count Indian notes**. A separate image request identifies visible denominations. Python sums clear notes from one image, excluding uncertain entries. Check the result independently before a transaction. This feature cannot authenticate notes.
+
 ## Camera watches
 
 With the camera running, say **“Let me know when someone appears at the door.”** Point the camera at the doorway and keep the page open. Drishti checks a fresh frame about every five seconds by default. You can specify a different interval in your request. A visible match produces a spoken announcement even while you are quiet. Two clearly absent checks rearm the alert for the next appearance. Stopping or switching the camera ends the watch. You can also say **“stop watching”** or choose **Stop watch**.

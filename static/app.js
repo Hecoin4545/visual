@@ -6,9 +6,9 @@ import { checkInPosition } from './location.js';
 setupVisuals();
 const $ = id => document.getElementById(id);
 const examples = {
-  en: ["What's in front of me?", "What does this say?", "Where is my water bottle?"],
-  hi: ['मेरे सामने क्या है?', 'इस पर क्या लिखा है?', 'मेरी पानी की बोतल कहाँ है?'],
-  hinglish: ['Mere saamne kya kya hai?', 'Is par kya likha hai?', 'Meri water bottle kidhar hai?']
+  en: ["What's in front of me?", "What does this say?", "Where is my water bottle?", "How many rupees can you see?"],
+  hi: ['मेरे सामने क्या है?', 'इस पर क्या लिखा है?', 'मेरी पानी की बोतल कहाँ है?', 'कितने रुपये दिख रहे हैं?'],
+  hinglish: ['Mere saamne kya kya hai?', 'Is par kya likha hai?', 'Meri water bottle kidhar hai?', 'Kitne rupees dikh rahe hain?']
 };
 let cues = true, cueUntil = 0, cueId = 0;
 let ws = null, ready = false, opening = null, epoch = 0;

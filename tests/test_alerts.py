@@ -129,7 +129,7 @@ class SupportTests(unittest.IsolatedAsyncioTestCase):
     def test_live_model_receives_both_actions_and_support_instructions(self):
         config = live_config("hinglish", memory_enabled=True)
         self.assertEqual({f.name for f in config.tools[0].function_declarations},
-                         {"routine", "directions", "set_camera_watch", "save_support_profile", "request_support_check_in", "recall_conversation"})
+                         {"count_rupees", "routine", "directions", "set_camera_watch", "save_support_profile", "request_support_check_in", "recall_conversation"})
         self.assertIn("one gentle, open question", config.system_instruction)
         self.assertIn("save_support_profile", config.system_instruction)
 

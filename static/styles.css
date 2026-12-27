@@ -106,7 +106,7 @@ h2{font-weight:650;font-size:1.12rem;letter-spacing:-.033em}
 .entry p{margin-top:2px;white-space:pre-wrap;overflow-wrap:anywhere}
 .prompts-section{margin-top:25px}
 .prompt-heading{margin-bottom:13px}.prompt-heading svg{width:19px}
-.prompts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.prompts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .prompt{text-align:left;gap:12px;padding:17px 15px;border-radius:12px}
 .tile{width:40px;height:40px;flex:none;border-radius:11px;display:grid;place-items:center}
 .mint{color:#197856;background:#e1f2e7}
