@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Drishti Telegram calls",
+  "version": "1.0.0",
+  "description": "Place a confirmed call from local Drishti through Telegram Web K.",
+  "permissions": ["scripting"],
+  "host_permissions": ["https://web.telegram.org/*"],
+  "background": {"service_worker": "worker.js"},
+  "content_scripts": [{
+    "matches": ["http://localhost/*", "http://127.0.0.1/*"],
+    "js": ["bridge.js"]
+  }]
+}

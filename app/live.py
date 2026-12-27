@@ -11,7 +11,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from google import genai
 from google.genai import types
 
-from . import currency, directions, routine, sarvam, support
+from . import currency, directions, routine, sarvam, support, telegram
 from .memory import ConversationMemory, initialize, recent
 from .vision import prepare_frame
 from .watch import CameraWatch
@@ -96,7 +96,7 @@ RECALL_TOOL = types.Tool(function_declarations=[types.FunctionDeclaration(
 )])
 
 SESSION_TOOLS = types.Tool(function_declarations=[
-    currency.TOOL, directions.TOOL, routine.TOOL,
+    currency.TOOL, directions.TOOL, routine.TOOL, telegram.TOOL,
     types.FunctionDeclaration(name="set_camera_watch", behavior="BLOCKING",
         description="Start or replace a requested visual watch. An empty condition stops it.",
         parameters=types.Schema(type="OBJECT", properties={"condition": types.Schema(
@@ -123,7 +123,8 @@ SESSION_TOOLS = types.Tool(function_declarations=[
 def live_config(language: str, handle: str | None = None, memory_enabled: bool = False) -> types.LiveConnectConfig:
     return types.LiveConnectConfig(
         response_modalities=["AUDIO"],
-        system_instruction=INSTRUCTIONS + currency.INSTRUCTIONS + directions.INSTRUCTIONS + routine.INSTRUCTIONS + (MEMORY_INSTRUCTIONS if memory_enabled else "")
+        system_instruction=INSTRUCTIONS + currency.INSTRUCTIONS + directions.INSTRUCTIONS + routine.INSTRUCTIONS
+        + telegram.INSTRUCTIONS + (MEMORY_INSTRUCTIONS if memory_enabled else "")
         + "\nInitial response language: " + LANGUAGES[language],
         tools=[types.Tool(function_declarations=SESSION_TOOLS.function_declarations +
                           (RECALL_TOOL.function_declarations if memory_enabled else []))],
@@ -357,7 +358,7 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                         elif call.name == "count_rupees":
                             result = await currency.count(state)
                             await ws.send_json({"type": "notice", "message": result["message"]})
-                        elif call.name == "routine":
+                        elif call.name in ("routine", "telegram_call"):
                             result = await routine.browser_action(ws, state, call.name, args)
                         elif call.name == "directions":
                             result = await directions.route(ws, state, args)

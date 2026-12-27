@@ -1,3 +1,4 @@
+import { telegramPanel } from './telegram.js';
 import { routinePanel, localTime } from './routine.js';
 import { Camera, Voice, MediaUplink } from './media.js';
 import { icon, setupVisuals } from './visuals.js';
@@ -18,6 +19,7 @@ let camBusy = null, promptBusy = false, timer, frameTask, lastFrameAt = -Infinit
 let lastFrameGeneration = -1;
 let messages = 0, entries = {}, motionTick = 0;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const telegram = telegramPanel(notice, () => endSession());
 const updateRoutine = routinePanel(text => notice(text));
 const bars = [...document.querySelectorAll('.wave b')];
 const memoryDescription = $('memory-status').textContent;
@@ -240,6 +242,9 @@ function transcript(role, text) {
 $('dismiss-map').onclick = () => { $('route').hidden = true; };
 function receive(message) {
   switch (message.type) {
+    case 'telegram_call':
+      control('action_result', {id:message.id, result:telegram.request(message.args.name)});
+      break;
     case 'routine':
       control('action_result', {id:message.id, result:{...updateRoutine(message.args), localTime:localTime(new Date())}});
       break;
@@ -260,7 +265,7 @@ function receive(message) {
       transcript(message.role,message.text);
       thinking = !speaking; break;
     case 'interrupted': voice.interrupt(); thinking = false; entries = {}; break;
-    case 'turn_complete': voice.finishTurn(); thinking = false; entries = {}; break;
+    case 'turn_complete': telegram.hear(entries.user?.textContent || ''); voice.finishTurn(); thinking = false; entries = {}; break;
     case 'watch_state':
       $('watch-bar').hidden = !message.condition;
       $('watch-label').textContent = message.condition ? 'Watching every ' + message.interval_seconds + 's for ' + message.condition : '';
@@ -349,6 +354,7 @@ function ensureSession() {
   opening = task; render(); return task;
 }
 function endSession(releaseCamera = true) {
+  telegram.clear();
   $('route').hidden = true;
   $('watch-bar').hidden = true;
   ++epoch;

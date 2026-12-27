@@ -151,3 +151,7 @@ dialog ol{padding-left:22px}dialog li,dialog p{line-height:1.55;margin-top:12px}
 #routine-list{padding-left:20px;overflow-wrap:anywhere}
 #routine-list li{margin-bottom:8px}
 #routine-list button{text-decoration:underline;color:var(--green);padding:8px}
+
+#telegram-link[hidden]{display:none}
+#telegram-link,.support-options .secondary,.action-card .secondary{padding:10px 14px}
+#telegram-list{overflow-wrap:anywhere}

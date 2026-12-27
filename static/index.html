@@ -27,6 +27,12 @@
       </label>
     </div>
     <div id="notice" class="notice" hidden><i data-icon="info"></i><span></span><button class="plain" aria-label="Dismiss message"><i data-icon="x"></i></button></div>
+    <section id="telegram-call" class="action-card" aria-label="Telegram call" hidden>
+      <span id="call-label" role="status"></span>
+      <button class="secondary" id="call-confirm">Confirm call</button>
+      <button class="plain" id="call-cancel">Cancel call</button>
+    </section>
+    <a id="telegram-link" class="secondary" target="_blank" rel="noopener noreferrer" hidden>Open Telegram</a>
     <section id="route" class="action-card" aria-label="Directions" hidden>
       <span id="route-label" role="status"></span>
       <a class="secondary" id="map-link" target="_blank" rel="noopener noreferrer">Open directions</a>
@@ -84,6 +90,16 @@
       <p id="routine-status" role="status"></p>
       <button class="secondary support-clear" id="routine-notify">Allow notifications</button>
       <button class="secondary support-clear" id="forget-routine">Clear routine learning</button>
+    </details>
+    <details class="support-options" id="telegram">
+      <summary>Telegram contacts</summary>
+      <p>Add a name, then say “Call Mum” and “Confirm call”. For automatic calls, use the local Drishti extension and paste the private chat URL from Telegram Web K. With a username or without the extension, select Call in Telegram.</p>
+      <form id="telegram-form">
+        <label>Spoken name <input required maxlength="60" id="contact-name" placeholder="Mum"></label>
+        <label>Web K chat URL, ID or @username <input required maxlength="100" id="contact-target"></label>
+        <button class="secondary">Save contact</button>
+      </form>
+      <ul id="telegram-list"></ul><p role="status" id="telegram-status"></p>
     </details>
     <details class="support-options" open><summary>Support emails</summary>
       <p>Drishti emails your configured loved ones with your shared name and all saved favorites, asking them to check on you when you say you feel low or need someone’s help. Say “My favorite things are tea, cricket and music” to add favorites. A missing name won’t delay an email.</p>
