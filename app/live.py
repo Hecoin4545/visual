@@ -11,7 +11,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from google import genai
 from google.genai import types
 
-from . import sarvam, support
+from . import directions, sarvam, support
 from .memory import ConversationMemory, initialize, recent
 from .vision import prepare_frame
 from .watch import CameraWatch
@@ -41,7 +41,7 @@ Focus only on the primary speaker's voice. Ignore background noise, distant voic
 When a user asks to be told later if something becomes visible, including someone coming to the
 house, call set_camera_watch with the visible condition. Confirm only after the tool succeeds.
 Ask them to point the camera at the relevant area. To cancel, call it with an empty condition.
-When the user wants to go to a visible destination or asks for ongoing directions, call
+When the user wants to track a nearby visible destination, call
 set_camera_watch with the destination name, track_destination true and interval_seconds 2.
 If "there" is ambiguous, ask which landmark to follow. Describe its camera-relative bearing
 as it changes. Explain that bearing updates locate the landmark and the user should use their
@@ -96,6 +96,7 @@ RECALL_TOOL = types.Tool(function_declarations=[types.FunctionDeclaration(
 )])
 
 SESSION_TOOLS = types.Tool(function_declarations=[
+    directions.TOOL,
     types.FunctionDeclaration(name="set_camera_watch", behavior="BLOCKING",
         description="Start or replace a requested visual watch. An empty condition stops it.",
         parameters=types.Schema(type="OBJECT", properties={"condition": types.Schema(
@@ -122,7 +123,7 @@ SESSION_TOOLS = types.Tool(function_declarations=[
 def live_config(language: str, handle: str | None = None, memory_enabled: bool = False) -> types.LiveConnectConfig:
     return types.LiveConnectConfig(
         response_modalities=["AUDIO"],
-        system_instruction=INSTRUCTIONS + (MEMORY_INSTRUCTIONS if memory_enabled else "")
+        system_instruction=INSTRUCTIONS + directions.INSTRUCTIONS + (MEMORY_INSTRUCTIONS if memory_enabled else "")
         + "\nInitial response language: " + LANGUAGES[language],
         tools=[types.Tool(function_declarations=SESSION_TOOLS.function_declarations +
                           (RECALL_TOOL.function_declarations if memory_enabled else []))],
@@ -162,6 +163,7 @@ class SessionState:
     language: str
     memory: ConversationMemory
     watch: CameraWatch
+    route: str | None = None
     support_enabled: bool = False
     support_name: str = ""
     support_favorites: str = ""
@@ -330,6 +332,7 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
     fallback = None
     try:
         heard_audio, interrupted, transcript, user_utterance = False, False, "", ""
+        routed = False
         help_transcript = ""
         while True:
             received = False
@@ -345,6 +348,9 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                         if call.name == "recall_conversation" and isinstance(args.get("query"), str):
                             matches = await state.memory.recall(args["query"], args.get("oldest") is True)
                             result = {"messages": matches} if matches is not None else {"error": "Memory unavailable."}
+                        elif call.name == "directions":
+                            result = await directions.route(ws, state, args)
+                            routed = True
                         elif call.name == "set_camera_watch":
                             condition = args.get("condition")
                             interval = args.get("interval_seconds", 5)
@@ -409,6 +415,13 @@ async def download(ws: WebSocket, session, state: SessionState) -> str:
                             await ws.send_bytes(blob.data)
                 if content.turn_complete:
                     user_utterance = await _capture_user_profile_hints(ws, state, user_utterance)
+                    if not routed:
+                        trip = directions.parse(help_transcript)
+                        if trip:
+                            await directions.route(ws, state, trip)
+                        elif state.route and help_transcript.strip(" .!").casefold() in {"open maps", "open directions"}:
+                            await directions.route(ws, state, {"open_map": True})
+                    routed = False
                     if state.support_enabled and (support.direct_help_request(help_transcript) or support.low_mood(help_transcript)):
                         result = await support.request_check_in(ws, state, {"allow_unnamed": True})
                         if result["status"] == "unavailable":

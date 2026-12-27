@@ -27,6 +27,11 @@
       </label>
     </div>
     <div id="notice" class="notice" hidden><i data-icon="info"></i><span></span><button class="plain" aria-label="Dismiss message"><i data-icon="x"></i></button></div>
+    <section id="route" class="action-card" aria-label="Directions" hidden>
+      <span id="route-label" role="status"></span>
+      <a class="secondary" id="map-link" target="_blank" rel="noopener noreferrer">Open directions</a>
+      <button id="dismiss-map" class="plain">Dismiss route</button>
+    </section>
     <div class="workspace">
       <section class="panel camera-panel" aria-labelledby="camera-title">
         <div class="panel-heading"><div class="heading"><i data-icon="video"></i><h2 id="camera-title">Camera view</h2></div>
@@ -92,6 +97,7 @@
     <li><strong>Ask a follow-up.</strong> Keep the camera steady for text. Quick prompts also work with the microphone paused.</li></ol>
     <p>Use Repeat response to hear the last answer again. Stop assistant releases the microphone and camera and ends the live session.</p>
     <p>Try “Let me know when someone appears at the door.” Keep the camera facing the doorway and the page open. Drishti checks about every five seconds and announces a visible match. Say “stop watching” to end the watch.</p>
+    <p>Say “I want to go from Mumbai Central to Marine Drive” or “Directions to the nearest pharmacy”, then “Open Maps”. For a nearby object, try “Track the door”.</p>
     <p>Descriptions can be mistaken. Use your usual mobility aids and trusted assistance for navigation and road crossings.</p>
   </dialog>
 </body>

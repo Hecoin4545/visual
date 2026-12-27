@@ -235,8 +235,21 @@ function transcript(role, text) {
   entries[role].append(document.createTextNode(text));
   if (nearBottom) log.scrollTop = log.scrollHeight;
 }
+$('dismiss-map').onclick = () => { $('route').hidden = true; };
 function receive(message) {
   switch (message.type) {
+    case 'directions':
+      $('route-label').textContent = message.message;
+      $('map-link').href = message.url;
+      $('route').hidden = false;
+      announce(message.message + '. Say Open Maps or select Open directions.', !speaking);
+      break;
+    case 'open_map':
+      if (!$('route').hidden && $('map-link').href === message.url) {
+        $('map-link').click();
+        notice('If Maps did not open, select Open directions.');
+      }
+      break;
     case 'transcript':
       if (message.role !== 'user' && message.role !== 'assistant') break;
       transcript(message.role,message.text);
@@ -331,6 +344,7 @@ function ensureSession() {
   opening = task; render(); return task;
 }
 function endSession(releaseCamera = true) {
+  $('route').hidden = true;
   $('watch-bar').hidden = true;
   ++epoch;
   ready = false; micOn = false; micBusy = false; micPaused = false; promptBusy = false; thinking = false; speaking = false;
