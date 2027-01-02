@@ -60,6 +60,7 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         with patch("app.currency.count", return_value={"message": "I see a ₹500 note."}):
             self.assertIn("500 rupees", await self.speak("How many rupees can you see?"))
 
+    @patch.dict(os.environ, GEMINI_API_KEY="test-only")
     async def test_model_calls_shared_browser_and_camera_tools(self):
         with patch("app.voqalize.genai.Client") as client:
             sdk = client.return_value.aio.__aenter__.return_value
