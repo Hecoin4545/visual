@@ -294,9 +294,44 @@ function receive(message) {
   render();
 }
 const cancelled = () => new DOMException('Session ended.', 'AbortError');
+function requestAccess() {
+  if (!$('access').open) $('access').showModal();
+}
+$('access-form').onsubmit = async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  button.disabled = true;
+  $('access-error').textContent = '';
+  try {
+    const response = await fetch('/api/access', {
+      method:'POST', headers:{Authorization:'Bearer ' + $('access-code').value.trim()},
+      signal:AbortSignal.timeout(30000)
+    });
+    if (!response.ok) {
+      $('access-error').textContent = response.status === 401 ? 'Check the access code and try again.' : 'Server unavailable. Try again.';
+      $('access-code').select();
+      return;
+    }
+    $('access-code').value = '';
+    $('access').close();
+  } catch {
+    $('access-error').textContent = 'Could not connect. Please try again.';
+  } finally {
+    button.disabled = false;
+  }
+};
+if (location.hostname.endsWith('.vercel.app')) {
+  fetch('/api/status',{cache:'no-store'}).then(response => {
+    if (response.status === 401) requestAccess();
+  }).catch(() => {});
+}
 async function connect(session, fallback = false) {
-  const response = await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+  const response = await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(30000)});
   if (session !== epoch) throw cancelled();
+  if (response.status === 401) {
+    requestAccess();
+    throw new Error('Enter the access code, then start again.');
+  }
   if (!response.ok) throw new Error('The assistant server is unavailable. Try again shortly.');
   const status = await response.json();
   if (session !== epoch) throw cancelled();

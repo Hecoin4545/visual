@@ -44,6 +44,12 @@ On macOS or Linux:
 
 Open [Drishti on localhost](http://localhost:8000). The local camera preview works before you configure a key. The microphone and quick prompts require the live service. Press Ctrl+C in the server terminal to shut it down.
 
+## Access code
+
+Set `DRISHTI_ACCESS_CODE` to a long, random value in the server environment and restart Drishti to require a code for status and live sessions. Leave it empty for local use without a code. When `VERCEL` is set, these services stay locked until a code is configured. The page itself remains public.
+
+Use HTTPS for hosted sessions. Enter the code when prompted, then start the assistant again. The browser keeps the access cookie for one day. Changing the server code invalidates existing access cookies. On Vercel, memory defaults to a temporary SQLite file in `/tmp` and may disappear between sessions.
+
 ## Voqalize voice service
 
 The default **Voqalize if available** setting uses the self-hosted Drishti agent. To configure a new installation, create a self-hosted agent with [Cortex credentials](https://docs.voqalize.com/build/quickstart), then set VOQALIZE_AGENT_ID, VOQALIZE_AGENT_SECRET and VOQALIZE_CORTEX_URL in the private .env. The workspace must have session credits. Build the browser client with Node 22.12+ before starting Uvicorn.

@@ -121,6 +121,15 @@
     </details>
     <footer><i data-icon="shield"></i><span id="memory-status">Drishti saves conversation text for this browser so you can ask follow-ups later. Camera and audio recordings stay off disk.</span></footer>
   </main>
+  <dialog id="access" aria-labelledby="access-title">
+    <form method="dialog" id="access-form">
+      <h2 id="access-title">Unlock Drishti AI</h2>
+      <label for="access-code">Demo access code</label>
+      <input id="access-code" type="password" required autocomplete="current-password" autofocus>
+      <span role="alert" id="access-error"></span>
+      <button class="primary">Continue</button>
+    </form>
+  </dialog>
   <div class="sr" id="announcement" role="status" aria-live="polite" aria-atomic="true"></div>
   <dialog id="help-dialog" aria-labelledby="help-title"><div class="dialog-head"><h2 id="help-title">Using Drishti AI</h2><button class="plain" id="close-help" aria-label="Close help"><i data-icon="x"></i></button></div>
     <ol><li><strong>Choose Start camera &amp; voice.</strong> Allow camera and microphone access, then point the camera toward what you want to ask about.</li>

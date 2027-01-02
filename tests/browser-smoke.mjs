@@ -8,7 +8,14 @@ try {
   const page = await browser.newPage({viewport:{width:390,height:844}});
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  await page.route('**/api/status', route => route.fulfill({json:{configured:true,voqalize:true}}));
+  let unlocked = false;
+  await page.route('**/api/status', route => route.fulfill(unlocked
+    ? {json:{configured:true,voqalize:true}} : {status:401}));
+  await page.route('**/api/access', route => {
+    unlocked = route.request().method() === 'POST' &&
+      route.request().headers().authorization === 'Bearer test-only';
+    return route.fulfill({status:unlocked ? 200 : 401});
+  });
   let socket;
   const results = [];
   await page.routeWebSocket('**/ws/live?*', ws => {
@@ -26,6 +33,16 @@ try {
   });
   await page.goto(process.env.DRISHTI_URL || 'http://127.0.0.1:8000/');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
+  await page.click('#mic');
+  await page.waitForSelector('#access-code:focus');
+  await page.fill('#access-code','wrong');
+  await page.press('#access-code','Enter');
+  await page.waitForSelector('#access-error:not(:empty)');
+  assert.match(await page.textContent('#access-error'),/try again/);
+  await page.fill('#access-code','test-only');
+  await page.click('#access-form button');
+  await page.waitForSelector('#access',{state:'hidden'});
+  assert.equal(await page.inputValue('#access-code'),'');
   await page.click('#telegram summary');
   await page.fill('#contact-name','Mum');
   await page.fill('#contact-target','123456');
@@ -48,7 +65,7 @@ try {
   assert.equal(results[0].saved.title,'Example');
   assert.match(results[1].message,/Mum/);
   assert.deepEqual(errors,[]);
-  console.log('Mobile layout, voice fallback, reminder, route and canceled call passed.');
+  console.log('Mobile layout, access code retry, voice fallback, reminder, route and canceled call passed.');
 } finally {
   await browser.close();
 }

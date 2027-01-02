@@ -122,6 +122,9 @@ footer svg{width:16px;height:16px;color:#537663}
 .notice .plain{margin-left:auto}.notice span{line-height:1.45}
 dialog{color:var(--ink);border:1px solid var(--line);border-radius:16px;width:min(480px,92vw);padding:22px;box-shadow:0 18px 80px #10261b32}
 dialog::backdrop{background:#132c21a8}
+#access-form{display:grid;gap:14px}
+#access-code{font:inherit;padding:12px;border:1px solid #718579;border-radius:8px;min-width:0}
+#access-error:empty{display:none}
 .dialog-head{justify-content:space-between}
 dialog ol{padding-left:22px}dialog li,dialog p{line-height:1.55;margin-top:12px}
 .viewfinder:fullscreen,.viewfinder.expanded{margin:0;width:100%;height:100%;border-radius:0}
