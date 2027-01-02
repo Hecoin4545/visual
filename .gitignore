@@ -9,3 +9,5 @@ __pycache__/
 
 node_modules/
 /static/voice-client.js
+/.vercel/
+/.drishti-deploy/
