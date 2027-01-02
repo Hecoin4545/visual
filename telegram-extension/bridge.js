@@ -1,4 +1,4 @@
-if (location.port === '8000' && location.pathname === '/') {
+if ((location.port === '8000' || location.origin === 'https://drishti-ai-het.vercel.app') && location.pathname === '/') {
   document.documentElement.dataset.drishtiDialer = 'ready';
   window.addEventListener('message', async e => {
     if (e.source !== window || e.origin !== location.origin || e.data?.type !== 'drishti-call') return;

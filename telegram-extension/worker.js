@@ -35,7 +35,9 @@ async function startCall(target) {
 }
 
 chrome.runtime.onMessage.addListener(({target},sender,respond) => {
-  if (!/^http:\/\/(?:localhost|127\.0\.0\.1):8000\/$/.test(sender.url) ||
+  const trusted = sender.url === 'https://drishti-ai-het.vercel.app/' ||
+    /^http:\/\/(?:localhost|127\.0\.0\.1):8000\/$/.test(sender.url);
+  if (!trusted ||
       sender.frameId !== 0 || typeof target !== 'string' || !/^[1-9]\d{0,15}$/.test(target)) return false;
   startCall(target).then(respond, () => respond(false));
   return true;
