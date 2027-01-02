@@ -60,12 +60,13 @@ class FakeSession:
 
 class RelayTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("app.main.ACCESS_CODE", None))
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.db_path = Path(folder.name) / "memory.sqlite3"
-        self.env = patch.dict(os.environ, {"VOQALIZE_AGENT_SECRET": "", "GEMINI_API_KEY": "test-only", "SARVAM_API_KEY": "",
+        self.env = patch.dict(os.environ, {"VERCEL": "", "VOQALIZE_AGENT_SECRET": "", "GEMINI_API_KEY": "test-only", "SARVAM_API_KEY": "",
                                           "DRISHTI_MEMORY_DB": str(self.db_path)})
         self.env.start()
         self.addCleanup(self.env.stop)

@@ -1,6 +1,7 @@
 """Run with python -m uvicorn app.main:app."""
 
 import asyncio
+import hmac
 import os
 from contextlib import asynccontextmanager, suppress
 from importlib.util import find_spec
@@ -8,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
 from .live import LANGUAGES, InvalidInput, configured_model, run_session
@@ -17,6 +18,19 @@ from .memory import COOKIE, new_token, owner_key
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
+ACCESS_CODE = os.getenv("DRISHTI_ACCESS_CODE")
+if os.getenv("VERCEL") and not os.getenv("DRISHTI_MEMORY_DB"):
+    os.environ["DRISHTI_MEMORY_DB"] = "/tmp/drishti.sqlite3"
+
+
+def authorized(connection):
+    if not ACCESS_CODE:
+        return not os.getenv("VERCEL")
+    token = connection.cookies.get(COOKIE)
+    if not owner_key(token):
+        return False
+    signature = hmac.digest(ACCESS_CODE.encode(), token.encode(), "sha256").hex()
+    return hmac.compare_digest(connection.cookies.get("drishti_access", "").encode(), signature.encode())
 
 
 def voice_configured():
@@ -41,8 +55,26 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan, title="Drishti AI", docs_url=None, redoc_url=None, openapi_url=None)
 
 
+@app.post("/api/access")
+async def access(request: Request, response: Response):
+    code = request.headers.get("authorization", "")
+    if not ACCESS_CODE or not hmac.compare_digest(code.encode(), ("Bearer " + ACCESS_CODE).encode()):
+        raise HTTPException(401)
+    token = request.cookies.get(COOKIE)
+    if not owner_key(token):
+        token = new_token()
+    signature = hmac.digest(ACCESS_CODE.encode(), token.encode(), "sha256").hex()
+    response.set_cookie("drishti_access", signature, httponly=True, secure=True,
+                        samesite="strict", max_age=86400)
+    response.set_cookie(COOKIE, token, httponly=True, secure=True, samesite="strict", max_age=365 * 24 * 3600)
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"ok": True}
+
+
 @app.get("/api/status")
 async def status(request: Request, response: Response):
+    if not authorized(request):
+        raise HTTPException(401)
     response.headers["Cache-Control"] = "private, no-store"
     token = request.cookies.get(COOKIE)
     if not owner_key(token):
@@ -80,7 +112,7 @@ def provider_error(exc: Exception) -> str:
 
 @app.websocket("/ws/live")
 async def live_socket(ws: WebSocket, language: str = "en", frame_ack: bool = False, voqalize: bool = False):
-    if not same_origin(ws):
+    if not same_origin(ws) or not authorized(ws):
         await ws.close(code=1008)
         return
     await ws.accept()
